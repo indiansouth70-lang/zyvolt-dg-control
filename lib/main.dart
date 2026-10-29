@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 void main() => runApp(const ZyvoltApp());
 
+const String kLogoPath = 'file_000000003ec48208af56d581a069948c.png';
+
 class ZyvoltApp extends StatelessWidget {
   const ZyvoltApp({super.key});
 
@@ -12,11 +14,11 @@ class ZyvoltApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF090D12),
+        scaffoldBackgroundColor: const Color(0xFF0F1B29),
         colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF39E58C),
-          secondary: Color(0xFF39E58C),
-          surface: Color(0xFF141B23),
+          primary: Color(0xFFFF9800),
+          secondary: Color(0xFF10B8D0),
+          surface: Color(0xFF1B2D42),
         ),
         useMaterial3: true,
       ),
@@ -37,11 +39,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool demoRunning = false;
   bool bluetoothConnected = false;
 
-  static const green = Color(0xFF39E58C);
-  static const panel = Color(0xFF141B23);
-  static const muted = Color(0xFF91A0AF);
+  static const orange = Color(0xFFFF9800);
+  static const cyan = Color(0xFF10B8D0);
+  static const panel = Color(0xFF1B2D42);
+  static const muted = Color(0xFF9FB0C2);
   static const red = Color(0xFFFF5964);
-  static const amber = Color(0xFFFFC857);
 
   void showDemoNotice(String action) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -62,15 +64,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
           children: [
             Row(
               children: [
-                Container(
-                  width: 46,
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: green.withOpacity(.13),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: green.withOpacity(.55)),
+                ClipOval(
+                  child: Image.asset(
+                    kLogoPath,
+                    width: 56,
+                    height: 56,
+                    fit: BoxFit.cover,
+                    cacheWidth: 200,
+                    errorBuilder: (context, error, stack) => Container(
+                      width: 56,
+                      height: 56,
+                      color: panel,
+                      child: const Icon(Icons.bolt, color: orange, size: 30),
+                    ),
                   ),
-                  child: const Icon(Icons.bolt, color: green, size: 29),
                 ),
                 const SizedBox(width: 12),
                 const Expanded(
@@ -85,11 +92,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                   decoration: BoxDecoration(
-                    color: amber.withOpacity(.12),
+                    color: orange.withOpacity(.12),
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: amber.withOpacity(.5)),
+                    border: Border.all(color: orange.withOpacity(.5)),
                   ),
-                  child: const Text('DEMO', style: TextStyle(color: amber, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1)),
+                  child: const Text('DEMO', style: TextStyle(color: orange, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1)),
                 ),
               ],
             ),
@@ -98,12 +105,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
-                  colors: [Color(0xFF17252A), Color(0xFF111821)],
+                  colors: [Color(0xFF1B2D42), Color(0xFF111E2D)],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
                 borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: green.withOpacity(.25)),
+                border: Border.all(color: orange.withOpacity(.30)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -116,9 +123,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         width: 13,
                         height: 13,
                         decoration: BoxDecoration(
-                          color: demoRunning ? green : muted,
+                          color: demoRunning ? orange : muted,
                           shape: BoxShape.circle,
-                          boxShadow: demoRunning ? [BoxShadow(color: green.withOpacity(.55), blurRadius: 12)] : [],
+                          boxShadow: demoRunning ? [BoxShadow(color: orange.withOpacity(.55), blurRadius: 12)] : [],
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -128,7 +135,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
                         ),
                       ),
-                      const Icon(Icons.electric_bolt, color: green, size: 28),
+                      const Icon(Icons.electric_bolt, color: orange, size: 28),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -139,23 +146,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 16),
             Row(
               children: [
-                Expanded(child: _statusCard('MAINS', 'NOT CONNECTED', Icons.power, amber)),
+                Expanded(child: _statusCard('MAINS', 'NOT CONNECTED', Icons.power, orange)),
                 const SizedBox(width: 12),
-                Expanded(child: _statusCard('DG VOLTAGE', '-- V', Icons.speed, green)),
+                Expanded(child: _statusCard('DG VOLTAGE', '-- V', Icons.speed, cyan)),
               ],
             ),
             const SizedBox(height: 12),
             Row(
               children: [
-                Expanded(child: _metricCard('FREQUENCY', '-- Hz', Icons.graphic_eq, green)),
+                Expanded(child: _metricCard('FREQUENCY', '-- Hz', Icons.graphic_eq, cyan)),
                 const SizedBox(width: 10),
-                Expanded(child: _metricCard('BATTERY', '-- V', Icons.battery_charging_full, amber)),
+                Expanded(child: _metricCard('BATTERY', '-- V', Icons.battery_charging_full, orange)),
               ],
             ),
             const SizedBox(height: 12),
             Row(
               children: [
-                Expanded(child: _metricCard('RUNNING HOURS', '-- h', Icons.timer_outlined, green)),
+                Expanded(child: _metricCard('RUNNING HOURS', '-- h', Icons.timer_outlined, cyan)),
                 const SizedBox(width: 10),
                 Expanded(child: _metricCard('FAULT COUNT', '0 (DEMO)', Icons.warning_amber_rounded, red)),
               ],
@@ -170,7 +177,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     label: 'START',
                     subtitle: 'Start command',
                     icon: Icons.play_arrow_rounded,
-                    color: green,
+                    color: orange,
                     onTap: () {
                       setState(() => demoRunning = true);
                       showDemoNotice('START pressed');
@@ -198,7 +205,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white.withOpacity(.06))),
               child: Row(
                 children: [
-                  const Icon(Icons.tune, color: green, size: 25),
+                  const Icon(Icons.tune, color: cyan, size: 25),
                   const SizedBox(width: 12),
                   const Expanded(
                     child: Column(
@@ -236,7 +243,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: Row(
                 children: [
                   Icon(bluetoothConnected ? Icons.bluetooth_connected : Icons.bluetooth_disabled,
-                      color: bluetoothConnected ? green : muted, size: 27),
+                      color: bluetoothConnected ? cyan : muted, size: 27),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -253,7 +260,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       setState(() => bluetoothConnected = !bluetoothConnected);
                       showDemoNotice(bluetoothConnected ? 'Connect tapped' : 'Disconnect tapped');
                     },
-                    style: OutlinedButton.styleFrom(foregroundColor: green, side: const BorderSide(color: green)),
+                    style: OutlinedButton.styleFrom(foregroundColor: cyan, side: const BorderSide(color: cyan)),
                     child: Text(bluetoothConnected ? 'DISCONNECT' : 'CONNECT'),
                   ),
                 ],
@@ -267,24 +274,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: Colors.white.withOpacity(.06)),
               ),
-              child: Column(
+              child: const Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.history, color: amber),
+                      Icon(Icons.history, color: orange),
                       SizedBox(width: 9),
                       Text('FAULT HISTORY', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  SizedBox(height: 12),
                   Row(
                     children: [
-                      const Icon(Icons.info_outline, color: muted, size: 18),
-                      const SizedBox(width: 8),
+                      Icon(Icons.info_outline, color: muted, size: 18),
+                      SizedBox(width: 8),
                       Expanded(
-                        child: Text('No faults recorded in demo. Real fault history will require ESP32/UNO event messages and stored timestamps.',
-                          style: const TextStyle(color: muted, fontSize: 11, height: 1.4)),
+                        child: Text(
+                          'No faults recorded in demo. Real fault history will require ESP32/UNO event messages and stored timestamps.',
+                          style: TextStyle(color: muted, fontSize: 11, height: 1.4),
+                        ),
                       ),
                     ],
                   ),
@@ -314,7 +323,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
             const SizedBox(height: 18),
-            const Center(child: Text('ZYVOLT ELECTRICAL  •  VERSION 1.1 UI STARTER', style: TextStyle(color: Color(0xFF647282), fontSize: 9, letterSpacing: 1))),
+            const Center(child: Text('ZYVOLT ELECTRICAL  •  VERSION 1.1 UI STARTER', style: TextStyle(color: Color(0xFF6F8296), fontSize: 9, letterSpacing: 1))),
           ],
         ),
       ),
