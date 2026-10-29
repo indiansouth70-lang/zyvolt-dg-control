@@ -14,6 +14,9 @@ workflows:
       - name: Install dependencies
         script: flutter pub get
 
+      - name: Generate launcher icon
+        script: dart run flutter_launcher_icons
+
       - name: Build APK
         script: flutter build apk --release
 
