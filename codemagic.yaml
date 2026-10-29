@@ -1,0 +1,21 @@
+workflows:
+  android-build:
+    name: ZYVOLT DG CONTROL APK
+    max_build_duration: 60
+    instance_type: linux_x2
+
+    environment:
+      flutter: stable
+
+    scripts:
+      - name: Generate Android project files
+        script: flutter create --platforms=android .
+
+      - name: Install dependencies
+        script: flutter pub get
+
+      - name: Build APK
+        script: flutter build apk --release
+
+    artifacts:
+      - build/app/outputs/flutter-apk/app-release.apk
