@@ -1,5 +1,5 @@
 name: zyvolt_dg_control
-description: ZYVOLT DG CONTROL app starter for ESP32 BLE integration.
+description: ZYVOLT DG CONTROL app starter
 publish_to: "none"
 version: 1.0.0+1
 
@@ -14,8 +14,14 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.13.1
 
 flutter:
   uses-material-design: true
   assets:
     - file_000000003ec48208af56d581a069948c.png
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "file_000000003ec48208af56d581a069948c.png"
