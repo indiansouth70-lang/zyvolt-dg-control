@@ -1,0 +1,393 @@
+import 'package:flutter/material.dart';
+
+void main() => runApp(const ZyvoltApp());
+
+class ZyvoltApp extends StatelessWidget {
+  const ZyvoltApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'ZYVOLT DG CONTROL',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF090D12),
+        colorScheme: const ColorScheme.dark(
+          primary: Color(0xFF39E58C),
+          secondary: Color(0xFF39E58C),
+          surface: Color(0xFF141B23),
+        ),
+        useMaterial3: true,
+      ),
+      home: const DashboardScreen(),
+    );
+  }
+}
+
+class DashboardScreen extends StatefulWidget {
+  const DashboardScreen({super.key});
+
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  bool autoMode = true;
+  bool demoRunning = false;
+  bool bluetoothConnected = false;
+
+  static const green = Color(0xFF39E58C);
+  static const panel = Color(0xFF141B23);
+  static const muted = Color(0xFF91A0AF);
+  static const red = Color(0xFFFF5964);
+  static const amber = Color(0xFFFFC857);
+
+  void showDemoNotice(String action) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$action — DEMO UI only. ESP32 connection is not active.'),
+        backgroundColor: panel,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: green.withOpacity(.13),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: green.withOpacity(.55)),
+                  ),
+                  child: const Icon(Icons.bolt, color: green, size: 29),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('ZYVOLT', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, letterSpacing: 2)),
+                      Text('DG CONTROL SYSTEM', style: TextStyle(fontSize: 10, color: muted, letterSpacing: 1.7)),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: amber.withOpacity(.12),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: amber.withOpacity(.5)),
+                  ),
+                  child: const Text('DEMO', style: TextStyle(color: amber, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF17252A), Color(0xFF111821)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: green.withOpacity(.25)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('GENERATOR STATUS', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Container(
+                        width: 13,
+                        height: 13,
+                        decoration: BoxDecoration(
+                          color: demoRunning ? green : muted,
+                          shape: BoxShape.circle,
+                          boxShadow: demoRunning ? [BoxShadow(color: green.withOpacity(.55), blurRadius: 12)] : [],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          demoRunning ? 'RUNNING (DEMO)' : 'STOPPED (DEMO)',
+                          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      const Icon(Icons.electric_bolt, color: green, size: 28),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const Text('Live status will appear after ESP32 communication is configured.', style: TextStyle(color: muted, fontSize: 12, height: 1.4)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(child: _statusCard('MAINS', 'NOT CONNECTED', Icons.power, amber)),
+                const SizedBox(width: 12),
+                Expanded(child: _statusCard('DG VOLTAGE', '-- V', Icons.speed, green)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(child: _metricCard('FREQUENCY', '-- Hz', Icons.graphic_eq, green)),
+                const SizedBox(width: 10),
+                Expanded(child: _metricCard('BATTERY', '-- V', Icons.battery_charging_full, amber)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(child: _metricCard('RUNNING HOURS', '-- h', Icons.timer_outlined, green)),
+                const SizedBox(width: 10),
+                Expanded(child: _metricCard('FAULT COUNT', '0 (DEMO)', Icons.warning_amber_rounded, red)),
+              ],
+            ),
+            const SizedBox(height: 18),
+            const Text('CONTROL PANEL', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _actionButton(
+                    label: 'START',
+                    subtitle: 'Start command',
+                    icon: Icons.play_arrow_rounded,
+                    color: green,
+                    onTap: () {
+                      setState(() => demoRunning = true);
+                      showDemoNotice('START pressed');
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _actionButton(
+                    label: 'STOP',
+                    subtitle: 'Stop command',
+                    icon: Icons.stop_rounded,
+                    color: red,
+                    onTap: () {
+                      setState(() => demoRunning = false);
+                      showDemoNotice('STOP pressed');
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white.withOpacity(.06))),
+              child: Row(
+                children: [
+                  const Icon(Icons.tune, color: green, size: 25),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('CONTROL MODE', style: TextStyle(fontSize: 11, color: muted, letterSpacing: 1.2)),
+                        SizedBox(height: 4),
+                        Text('AUTO / MANUAL', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                  ),
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: true, label: Text('AUTO')),
+                      ButtonSegment(value: false, label: Text('MANUAL')),
+                    ],
+                    selected: {autoMode},
+                    showSelectedIcon: false,
+                    style: ButtonStyle(
+                      textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onSelectionChanged: (selection) {
+                      setState(() => autoMode = selection.first);
+                      showDemoNotice(autoMode ? 'AUTO mode selected' : 'MANUAL mode selected');
+                    },
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white.withOpacity(.06))),
+              child: Row(
+                children: [
+                  Icon(bluetoothConnected ? Icons.bluetooth_connected : Icons.bluetooth_disabled,
+                      color: bluetoothConnected ? green : muted, size: 27),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('ESP32 BLUETOOTH', style: TextStyle(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 4),
+                        Text(bluetoothConnected ? 'Connected (DEMO)' : 'Not connected', style: const TextStyle(color: muted, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton(
+                    onPressed: () {
+                      setState(() => bluetoothConnected = !bluetoothConnected);
+                      showDemoNotice(bluetoothConnected ? 'Connect tapped' : 'Disconnect tapped');
+                    },
+                    style: OutlinedButton.styleFrom(foregroundColor: green, side: const BorderSide(color: green)),
+                    child: Text(bluetoothConnected ? 'DISCONNECT' : 'CONNECT'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(15),
+              decoration: BoxDecoration(
+                color: panel,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: Colors.white.withOpacity(.06)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.history, color: amber),
+                      SizedBox(width: 9),
+                      Text('FAULT HISTORY', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const Icon(Icons.info_outline, color: muted, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text('No faults recorded in demo. Real fault history will require ESP32/UNO event messages and stored timestamps.',
+                          style: const TextStyle(color: muted, fontSize: 11, height: 1.4)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(15),
+              decoration: BoxDecoration(
+                color: red.withOpacity(.08),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: red.withOpacity(.35)),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.warning_amber_rounded, color: red),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'SAFETY NOTICE\nThis is a visual demo. Buttons do not control real equipment. Voltage, frequency, battery and running-hours are placeholders. Do not connect to a live DG until BLE protocol, interlocks, fail-safe behavior and field testing are verified.',
+                      style: TextStyle(color: Color(0xFFFFB5BA), fontSize: 11, height: 1.45),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Center(child: Text('ZYVOLT ELECTRICAL  •  VERSION 1.1 UI STARTER', style: TextStyle(color: Color(0xFF647282), fontSize: 9, letterSpacing: 1))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _statusCard(String title, String value, IconData icon, Color accent) {
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white.withOpacity(.06))),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: accent, size: 23),
+          const SizedBox(height: 13),
+          Text(title, style: const TextStyle(color: muted, fontSize: 10, letterSpacing: 1.1, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+        ],
+      ),
+    );
+  }
+
+  Widget _metricCard(String title, String value, IconData icon, Color accent) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.white.withOpacity(.06))),
+      child: Row(
+        children: [
+          Icon(icon, color: accent, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(color: muted, fontSize: 9, letterSpacing: .7, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 5),
+                Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _actionButton({
+    required String label,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: color.withOpacity(.10),
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 14),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: color.withOpacity(.55))),
+          child: Column(
+            children: [
+              Icon(icon, color: color, size: 32),
+              const SizedBox(height: 8),
+              Text(label, style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
+              const SizedBox(height: 4),
+              Text(subtitle, style: const TextStyle(color: muted, fontSize: 10)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
