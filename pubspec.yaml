@@ -18,4 +18,4 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    file_000000003ec48208af56d581a069948c.png
+    - file_000000003ec48208af56d581a069948c.png
