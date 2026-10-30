@@ -34,26 +34,24 @@ class _SettingsPageState extends State<SettingsPage> {
   final TextEditingController pwController = TextEditingController();
 
   final List<SettingItem> autoItems = [
-    SettingItem('Crank ON time', 's', 1, 60, 1, 5),
-    SettingItem('Crank OFF time', 's', 1, 60, 1, 5),
-    SettingItem('Crank attempts', '', 1, 10, 1, 3),
-    SettingItem('DG start delay', 's', 1, 60, 1, 10),
-    SettingItem('DG stop delay', 's', 1, 60, 1, 10),
-    SettingItem('Mains to DG transfer delay', 's', 1, 60, 1, 5),
-    SettingItem('DG to Mains transfer delay', 's', 1, 60, 1, 5),
-    SettingItem('Transfer dead time', 'ms', 100, 5000, 100, 1000),
-    SettingItem('Double-press window', 'ms', 200, 2000, 100, 800),
+    SettingItem('DG START DELAY', 'sec', 1, 60, 1, 5),
+    SettingItem('CRANK ON TIME', 'sec', 1, 60, 1, 5),
+    SettingItem('CRANK OFF TIME', 'sec', 1, 60, 1, 5),
+    SettingItem('CRANK ATTEMPT', 'times', 1, 15, 1, 3),
+    SettingItem('DG LOAD DELAY', 'sec', 1, 60, 1, 5),
+    SettingItem('DG TO MAINS LOAD DELAY', 'sec', 1, 60, 1, 5),
+    SettingItem('DG STOP DELAY', 'sec', 1, 60, 1, 10),
+    SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 3),
   ];
 
   final List<SettingItem> manualItems = [
-    SettingItem('Delay start', 's', 1, 60, 1, 5),
-    SettingItem('Crank ON time', 's', 1, 60, 1, 5),
-    SettingItem('Crank OFF time', 's', 1, 60, 1, 5),
-    SettingItem('Crank attempts', '', 1, 10, 1, 3),
-    SettingItem('DG stop delay', 's', 1, 60, 1, 10),
-    SettingItem('Mains to DG transfer delay', 's', 1, 60, 1, 5),
-    SettingItem('Transfer dead time', 'ms', 100, 5000, 100, 1000),
-    SettingItem('Delay stop', 's', 1, 60, 1, 5),
+    SettingItem('DG START DELAY', 'sec', 1, 60, 1, 5),
+    SettingItem('CRANK ON TIME', 'sec', 1, 60, 1, 5),
+    SettingItem('CRANK OFF TIME', 'sec', 1, 60, 1, 5),
+    SettingItem('CRANK ATTEMPT', 'times', 1, 15, 1, 3),
+    SettingItem('DG LOAD DELAY', 'sec', 1, 60, 1, 5),
+    SettingItem('DG STOP DELAY', 'sec', 1, 60, 1, 10),
+    SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 3),
   ];
 
   @override
@@ -84,13 +82,13 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         for (int i = 0; i < autoItems.length; i++) {
-          final v = prefs.getInt('auto_$i');
+          final v = prefs.getInt('v2_auto_$i');
           if (v != null) {
             autoItems[i].value = v.clamp(autoItems[i].min, autoItems[i].max);
           }
         }
         for (int i = 0; i < manualItems.length; i++) {
-          final v = prefs.getInt('manual_$i');
+          final v = prefs.getInt('v2_manual_$i');
           if (v != null) {
             manualItems[i].value = v.clamp(manualItems[i].min, manualItems[i].max);
           }
@@ -107,10 +105,10 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       for (int i = 0; i < autoItems.length; i++) {
-        await prefs.setInt('auto_$i', autoItems[i].value);
+        await prefs.setInt('v2_auto_$i', autoItems[i].value);
       }
       for (int i = 0; i < manualItems.length; i++) {
-        await prefs.setInt('manual_$i', manualItems[i].value);
+        await prefs.setInt('v2_manual_$i', manualItems[i].value);
       }
       message = 'Saved on this phone';
     } catch (_) {
