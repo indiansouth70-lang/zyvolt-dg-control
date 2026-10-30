@@ -87,7 +87,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void showDemoNotice(String action) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('$action — DEMO UI only. ESP32 connection is not active.'),
+      content: Text('$action — DEMO UI only. ESP32 connection is not active.', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
         backgroundColor: panel,
         behavior: SnackBarBehavior.floating,
       ),
