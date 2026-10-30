@@ -45,7 +45,7 @@ class _RootShellState extends State<RootShell> {
     return Scaffold(
       body: IndexedStack(
         index: tabIndex,
-               children: [
+        children: [
           const DashboardScreen(),
           SettingsPage(isActive: tabIndex == 1),
           const FaultsPage(),
@@ -78,6 +78,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool demoRunning = false;
   bool bluetoothConnected = false;
 
+  // Demo values for the controller display card.
+  // Real values will come from the controller after ESP32 communication is set up.
+  String demoLoad = '--';
+  String demoVoltage = '-- V';
+  String systemFault = '';
+
   static const orange = Color(0xFFFF9800);
   static const cyan = Color(0xFF10B8D0);
   static const panel = Color(0xFF1B2D42);
@@ -87,7 +93,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void showDemoNotice(String action) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-      content: Text('$action — DEMO UI only. ESP32 connection is not active.', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+        content: Text('$action — DEMO UI only. ESP32 connection is not active.', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
         backgroundColor: panel,
         behavior: SnackBarBehavior.floating,
       ),
@@ -181,6 +187,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          _lcdCard(),
           const SizedBox(height: 16),
           Row(
             children: [
@@ -362,6 +370,55 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 18),
           const Center(child: Text('ZYVOLT ELECTRICAL  •  VERSION 1.1 UI STARTER', style: TextStyle(color: Color(0xFF6F8296), fontSize: 9, letterSpacing: 1))),
+        ],
+      ),
+    );
+  }
+
+  Widget _lcdCard() {
+    final bool hasFault = systemFault.isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: cyan.withOpacity(.30)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.developer_board, color: cyan, size: 20),
+              SizedBox(width: 9),
+              Text('CONTROLLER DISPLAY', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _lcdRow('MODE', autoMode ? 'AUTO' : 'MANUAL', Colors.white),
+          _lcdRow('LOAD', demoLoad, Colors.white),
+          _lcdRow('VOLTAGE', demoVoltage, Colors.white),
+          _lcdRow('SYSTEM', hasFault ? systemFault : 'HEALTHY', hasFault ? red : cyan),
+          const SizedBox(height: 6),
+          const Text('Demo values. Live values will appear after ESP32 communication is configured.',
+              style: TextStyle(color: muted, fontSize: 10, height: 1.4)),
+        ],
+      ),
+    );
+  }
+
+  Widget _lcdRow(String label, String value, Color valueColor) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 90,
+            child: Text(label, style: const TextStyle(color: muted, fontSize: 11, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
+          ),
+          Expanded(
+            child: Text(value, style: TextStyle(color: valueColor, fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 1)),
+          ),
         ],
       ),
     );
