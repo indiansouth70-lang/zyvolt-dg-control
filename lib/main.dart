@@ -45,10 +45,10 @@ class _RootShellState extends State<RootShell> {
     return Scaffold(
       body: IndexedStack(
         index: tabIndex,
-        children: const [
-          DashboardScreen(),
-          SettingsPage(),
-          FaultsPage(),
+               children: [
+          const DashboardScreen(),
+          SettingsPage(isActive: tabIndex == 1),
+          const FaultsPage(),
         ],
       ),
       bottomNavigationBar: NavigationBar(
