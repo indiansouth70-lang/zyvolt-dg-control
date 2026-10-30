@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class SettingItem {
   final String label;
@@ -56,6 +57,59 @@ class _SettingsPageState extends State<SettingsPage> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _loadSaved();
+  }
+
+  Future<void> _loadSaved() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        for (int i = 0; i < autoItems.length; i++) {
+          final v = prefs.getInt('auto_$i');
+          if (v != null) {
+            autoItems[i].value = v.clamp(autoItems[i].min, autoItems[i].max);
+          }
+        }
+        for (int i = 0; i < manualItems.length; i++) {
+          final v = prefs.getInt('manual_$i');
+          if (v != null) {
+            manualItems[i].value = v.clamp(manualItems[i].min, manualItems[i].max);
+          }
+        }
+      });
+    } catch (_) {
+      // If loading fails, the default values stay.
+    }
+  }
+
+  Future<void> _saveAll() async {
+    String message;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (int i = 0; i < autoItems.length; i++) {
+        await prefs.setInt('auto_$i', autoItems[i].value);
+      }
+      for (int i = 0; i < manualItems.length; i++) {
+        await prefs.setInt('manual_$i', manualItems[i].value);
+      }
+      message = 'Saved on this phone. Not sent to the controller yet.';
+    } catch (_) {
+      message = 'Save failed.';
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: panel,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
   void didUpdateWidget(covariant SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     // Auto lock: when the user leaves the SETTINGS tab, lock again.
@@ -98,7 +152,7 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           const Text('SETTINGS', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, letterSpacing: 2)),
           const SizedBox(height: 6),
-          const Text('DEMO only. Values stay inside the app and are not sent to the controller.',
+          const Text('Values are saved on this phone only. They are not sent to the controller yet.',
               style: TextStyle(color: muted, fontSize: 11, height: 1.4)),
           const SizedBox(height: 18),
           if (!unlocked) _passwordCard() else ..._settingsBody(),
@@ -182,17 +236,9 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(width: 12),
           Expanded(
             child: FilledButton.icon(
-              onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: const Text('SAVE pressed — DEMO UI only. Not sent to the controller.'),
-                    backgroundColor: panel,
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              },
+              onPressed: _saveAll,
               icon: const Icon(Icons.save_outlined),
-              label: const Text('SAVE (DEMO)'),
+              label: const Text('SAVE'),
               style: FilledButton.styleFrom(backgroundColor: orange, foregroundColor: Colors.black),
             ),
           ),
