@@ -12,7 +12,9 @@ class SettingItem {
 }
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key});
+  final bool isActive;
+
+  const SettingsPage({super.key, this.isActive = true});
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -52,6 +54,17 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingItem('Transfer dead time', 'ms', 100, 5000, 100, 1000),
     SettingItem('Delay stop', 's', 1, 60, 1, 5),
   ];
+
+  @override
+  void didUpdateWidget(covariant SettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Auto lock: when the user leaves the SETTINGS tab, lock again.
+    if (oldWidget.isActive && !widget.isActive) {
+      unlocked = false;
+      pwError = null;
+      pwController.clear();
+    }
+  }
 
   @override
   void dispose() {
