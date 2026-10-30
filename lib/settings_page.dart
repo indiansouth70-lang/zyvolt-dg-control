@@ -62,6 +62,22 @@ class _SettingsPageState extends State<SettingsPage> {
     _loadSaved();
   }
 
+  void _showMessage(String text, {int seconds = 2}) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          text,
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+        ),
+        backgroundColor: panel,
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: seconds),
+      ),
+    );
+  }
+
   Future<void> _loadSaved() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -86,6 +102,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _saveAll() async {
+    _showMessage('Saving...', seconds: 10);
     String message;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -95,18 +112,12 @@ class _SettingsPageState extends State<SettingsPage> {
       for (int i = 0; i < manualItems.length; i++) {
         await prefs.setInt('manual_$i', manualItems[i].value);
       }
-      message = 'Saved on this phone. Not sent to the controller yet.';
+      message = 'Saved on this phone';
     } catch (_) {
-      message = 'Save failed.';
+      message = 'Save failed';
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: panel,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    _showMessage(message, seconds: 2);
   }
 
   @override
@@ -148,7 +159,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     return SafeArea(
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 110),
         children: [
           const Text('SETTINGS', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, letterSpacing: 2)),
           const SizedBox(height: 6),
