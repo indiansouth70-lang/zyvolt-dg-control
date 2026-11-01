@@ -9,13 +9,22 @@ workflows:
 
     scripts:
       - name: Generate Android project files
-        script: flutter create --platforms=android .
+        script: flutter create --platforms=android --org com.zyvolt --project-name zyvolt_dg_control .
 
       - name: Install dependencies
         script: flutter pub get
 
       - name: Generate launcher icon
         script: dart run flutter_launcher_icons
+
+      - name: Generate splash screen
+        script: dart run flutter_native_splash:create
+
+      - name: Set app name
+        script: sed -i.bak 's/android:label="[^"]*"/android:label="ZYVOLT DG CONTROL"/' android/app/src/main/AndroidManifest.xml
+
+      - name: Show app id
+        script: grep -rn "applicationId" android/app --include="build.gradle*" || true
 
       - name: Build APK
         script: flutter build apk --release
