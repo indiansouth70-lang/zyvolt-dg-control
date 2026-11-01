@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'faults_page.dart';
 import 'settings_page.dart';
+import 'splash_page.dart';
 
 void main() => runApp(const ZyvoltApp());
 
@@ -25,7 +26,7 @@ class ZyvoltApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const RootShell(),
+      home: const SplashPage(next: RootShell()),
     );
   }
 }
