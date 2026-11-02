@@ -26,6 +26,10 @@ class FaultEntry {
   FaultEntry(this.type, this.time);
 }
 
+/// Shared list of active faults. HOME and FAULTS both read this.
+/// Later, the ESP32/controller messages will fill this list.
+final ValueNotifier<List<FaultEntry>> faultStore = ValueNotifier<List<FaultEntry>>(<FaultEntry>[]);
+
 class FaultsPage extends StatefulWidget {
   const FaultsPage({super.key});
 
@@ -41,85 +45,140 @@ class _FaultsPageState extends State<FaultsPage> {
   static const red = Color(0xFFFF5964);
   static const amber = Color(0xFFFFC857);
 
-  final List<FaultEntry> faults = [];
   int nextSample = 0;
 
   void addSample() {
-    setState(() {
-      faults.insert(0, FaultEntry(kFaultTypes[nextSample % kFaultTypes.length], 'Demo entry'));
-      nextSample++;
-    });
+    final entry = FaultEntry(kFaultTypes[nextSample % kFaultTypes.length], 'Demo entry');
+    nextSample++;
+    faultStore.value = [entry, ...faultStore.value];
   }
 
   void clearAll() {
-    setState(() => faults.clear());
+    faultStore.value = <FaultEntry>[];
+  }
+
+  void acknowledgeAlarms() {
+    faultStore.value = faultStore.value.where((f) => f.type.warning).toList();
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      SnackBar(
+        content: const Text(
+          'Alarms acknowledged on this phone',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+        ),
+        backgroundColor: panel,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final int alarms = faults.where((f) => !f.type.warning).length;
-    final int warnings = faults.where((f) => f.type.warning).length;
+    return ValueListenableBuilder<List<FaultEntry>>(
+      valueListenable: faultStore,
+      builder: (context, faults, _) {
+        final alarmList = faults.where((f) => !f.type.warning).toList();
+        final warningList = faults.where((f) => f.type.warning).toList();
+        final ordered = [...alarmList, ...warningList];
 
-    return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
-        children: [
-          const Text('FAULTS', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, letterSpacing: 2)),
-          const SizedBox(height: 6),
-          const Text('DEMO only. Real faults will come from the controller after ESP32 communication is set up.',
-              style: TextStyle(color: muted, fontSize: 11, height: 1.4)),
-          const SizedBox(height: 18),
-          Row(
+        return SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
             children: [
-              Expanded(child: _countCard('ALARMS', alarms, red)),
-              const SizedBox(width: 12),
-              Expanded(child: _countCard('WARNINGS', warnings, amber)),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: addSample,
-                  icon: const Icon(Icons.add),
-                  label: const Text('SAMPLE'),
-                  style: OutlinedButton.styleFrom(foregroundColor: cyan, side: const BorderSide(color: cyan)),
-                ),
+              const Text('FAULTS', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, letterSpacing: 2)),
+              const SizedBox(height: 6),
+              const Text(
+                'DEMO only. Real faults will come from the controller after ESP32 communication is set up. Acknowledge clears the alarm on this phone only.',
+                style: TextStyle(color: muted, fontSize: 11, height: 1.4),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: faults.isEmpty ? null : clearAll,
-                  icon: const Icon(Icons.delete_outline),
-                  label: const Text('CLEAR'),
-                  style: OutlinedButton.styleFrom(foregroundColor: orange, side: const BorderSide(color: orange)),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          if (faults.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: panel,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: Colors.white.withOpacity(.06)),
-              ),
-              child: const Row(
+              const SizedBox(height: 18),
+              Row(
                 children: [
-                  Icon(Icons.check_circle_outline, color: cyan),
-                  SizedBox(width: 10),
+                  Expanded(child: _countCard('ALARMS', alarmList.length, red)),
+                  const SizedBox(width: 12),
+                  Expanded(child: _countCard('WARNINGS', warningList.length, amber)),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
                   Expanded(
-                    child: Text('No faults recorded.', style: TextStyle(color: muted, fontSize: 13)),
+                    child: OutlinedButton.icon(
+                      onPressed: addSample,
+                      icon: const Icon(Icons.add),
+                      label: const Text('SAMPLE'),
+                      style: OutlinedButton.styleFrom(foregroundColor: cyan, side: const BorderSide(color: cyan)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: faults.isEmpty ? null : clearAll,
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('CLEAR ALL'),
+                      style: OutlinedButton.styleFrom(foregroundColor: orange, side: const BorderSide(color: orange)),
+                    ),
                   ),
                 ],
               ),
-            )
-          else
-            for (final f in faults) _faultTile(f),
-        ],
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: alarmList.isEmpty ? null : () => _hint(context),
+                  onLongPress: alarmList.isEmpty ? null : acknowledgeAlarms,
+                  icon: const Icon(Icons.check_circle_outline),
+                  label: const Text('HOLD TO ACKNOWLEDGE ALARMS'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: red,
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    textStyle: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (faults.isEmpty)
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: panel,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: Colors.white.withOpacity(.06)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.check_circle_outline, color: cyan),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text('No faults recorded.', style: TextStyle(color: muted, fontSize: 13)),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                for (final f in ordered) _faultTile(f),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _hint(BuildContext context) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      SnackBar(
+        content: const Text(
+          'Hold the button to acknowledge',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+        ),
+        backgroundColor: panel,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
       ),
     );
   }
