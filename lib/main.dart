@@ -39,36 +39,75 @@ class RootShell extends StatefulWidget {
 }
 
 class _RootShellState extends State<RootShell> {
+  // Pages inside the stack: 0 = HOME, 1 = SETTINGS, 2 = FAULTS
   int tabIndex = 0;
+  bool showSettings = false;
+
+  void _goTo(int page) {
+    setState(() {
+      tabIndex = page;
+      if (page != 1) showSettings = false;
+    });
+  }
+
+  void _openSettings() {
+    setState(() {
+      showSettings = true;
+      tabIndex = 1;
+    });
+  }
+
+  NavigationDestination _destination(int page) {
+    const orange = Color(0xFFFF9800);
+    switch (page) {
+      case 0:
+        return const NavigationDestination(
+          icon: Icon(Icons.dashboard_outlined),
+          selectedIcon: Icon(Icons.dashboard, color: orange),
+          label: 'HOME',
+        );
+      case 1:
+        return const NavigationDestination(
+          icon: Icon(Icons.settings_outlined),
+          selectedIcon: Icon(Icons.settings, color: orange),
+          label: 'SETTINGS',
+        );
+      default:
+        return const NavigationDestination(
+          icon: Icon(Icons.warning_amber_outlined),
+          selectedIcon: Icon(Icons.warning_amber_rounded, color: orange),
+          label: 'FAULTS',
+        );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final List<int> visible = showSettings ? [0, 1, 2] : [0, 2];
     return Scaffold(
       body: IndexedStack(
         index: tabIndex,
         children: [
-          const DashboardScreen(),
+          DashboardScreen(onSecretUnlock: _openSettings),
           SettingsPage(isActive: tabIndex == 1),
           const FaultsPage(),
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: tabIndex,
+        selectedIndex: visible.indexOf(tabIndex),
         backgroundColor: const Color(0xFF1B2D42),
         indicatorColor: const Color(0xFFFF9800).withOpacity(.25),
-        onDestinationSelected: (i) => setState(() => tabIndex = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard, color: Color(0xFFFF9800)), label: 'HOME'),
-          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings, color: Color(0xFFFF9800)), label: 'SETTINGS'),
-          NavigationDestination(icon: Icon(Icons.warning_amber_outlined), selectedIcon: Icon(Icons.warning_amber_rounded, color: Color(0xFFFF9800)), label: 'FAULTS'),
-        ],
+        onDestinationSelected: (i) => _goTo(visible[i]),
+        destinations: [for (final p in visible) _destination(p)],
       ),
     );
   }
 }
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+  final VoidCallback onSecretUnlock;
+
+  const DashboardScreen({super.key, required this.onSecretUnlock});
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -85,20 +124,71 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String demoVoltage = '-- V';
   String systemFault = '';
 
+  // Hidden technician access: tap the logo 5 times quickly.
+  int _logoTaps = 0;
+  DateTime? _lastLogoTap;
+
   static const orange = Color(0xFFFF9800);
   static const cyan = Color(0xFF10B8D0);
   static const panel = Color(0xFF1B2D42);
   static const muted = Color(0xFF9FB0C2);
   static const red = Color(0xFFFF5964);
 
-  void showDemoNotice(String action) {
-    ScaffoldMessenger.of(context).showSnackBar(
+  void _showSnack(String text) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
       SnackBar(
-        content: Text('$action — DEMO UI only. ESP32 connection is not active.', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+        content: Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
         backgroundColor: panel,
         behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
       ),
     );
+  }
+
+  void showDemoNotice(String action) {
+    _showSnack('$action — DEMO UI only. ESP32 connection is not active.');
+  }
+
+  void _onLogoTap() {
+    final now = DateTime.now();
+    if (_lastLogoTap == null || now.difference(_lastLogoTap!) > const Duration(seconds: 2)) {
+      _logoTaps = 0;
+    }
+    _lastLogoTap = now;
+    _logoTaps++;
+    if (_logoTaps >= 5) {
+      _logoTaps = 0;
+      widget.onSecretUnlock();
+    }
+  }
+
+  Future<void> _confirmModeChange(bool newMode) async {
+    if (newMode == autoMode) return;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: panel,
+        title: const Text('Change mode?'),
+        content: Text('Switch to ${newMode ? 'AUTO' : 'MANUAL'} mode?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('CANCEL'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: orange, foregroundColor: Colors.black),
+            child: const Text('CONFIRM'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      setState(() => autoMode = newMode);
+      showDemoNotice(newMode ? 'AUTO mode selected' : 'MANUAL mode selected');
+    }
   }
 
   @override
@@ -109,18 +199,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
         children: [
           Row(
             children: [
-              ClipOval(
-                child: Image.asset(
-                  kLogoPath,
-                  width: 56,
-                  height: 56,
-                  fit: BoxFit.cover,
-                  cacheWidth: 200,
-                  errorBuilder: (context, error, stack) => Container(
+              GestureDetector(
+                onTap: _onLogoTap,
+                child: ClipOval(
+                  child: Image.asset(
+                    kLogoPath,
                     width: 56,
                     height: 56,
-                    color: panel,
-                    child: const Icon(Icons.bolt, color: orange, size: 30),
+                    fit: BoxFit.cover,
+                    cacheWidth: 200,
+                    errorBuilder: (context, error, stack) => Container(
+                      width: 56,
+                      height: 56,
+                      color: panel,
+                      child: const Icon(Icons.bolt, color: orange, size: 30),
+                    ),
                   ),
                 ),
               ),
@@ -220,28 +313,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Row(
             children: [
               Expanded(
-                child: _actionButton(
+                child: HoldActionButton(
                   label: 'START',
-                  subtitle: 'Start command',
                   icon: Icons.play_arrow_rounded,
                   color: orange,
-                  onTap: () {
+                  onConfirmed: () {
                     setState(() => demoRunning = true);
-                    showDemoNotice('START pressed');
+                    showDemoNotice('START confirmed');
                   },
+                  onShortPress: () => _showSnack('Hold the button for 1 second'),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: _actionButton(
+                child: HoldActionButton(
                   label: 'STOP',
-                  subtitle: 'Stop command',
                   icon: Icons.stop_rounded,
                   color: red,
-                  onTap: () {
+                  onConfirmed: () {
                     setState(() => demoRunning = false);
-                    showDemoNotice('STOP pressed');
+                    showDemoNotice('STOP confirmed');
                   },
+                  onShortPress: () => _showSnack('Hold the button for 1 second'),
                 ),
               ),
             ],
@@ -275,10 +368,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                     visualDensity: VisualDensity.compact,
                   ),
-                  onSelectionChanged: (selection) {
-                    setState(() => autoMode = selection.first);
-                    showDemoNotice(autoMode ? 'AUTO mode selected' : 'MANUAL mode selected');
-                  },
+                  onSelectionChanged: (selection) => _confirmModeChange(selection.first),
                 ),
               ],
             ),
@@ -464,30 +554,123 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
   }
+}
 
-  Widget _actionButton({
-    required String label,
-    required String subtitle,
-    required IconData icon,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: color.withOpacity(.10),
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 14),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: color.withOpacity(.55))),
-          child: Column(
+/// A button that only fires after being held for 1 second.
+/// This prevents accidental START/STOP presses.
+class HoldActionButton extends StatefulWidget {
+  final String label;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onConfirmed;
+  final VoidCallback onShortPress;
+
+  const HoldActionButton({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.onConfirmed,
+    required this.onShortPress,
+  });
+
+  @override
+  State<HoldActionButton> createState() => _HoldActionButtonState();
+}
+
+class _HoldActionButtonState extends State<HoldActionButton> with SingleTickerProviderStateMixin {
+  static const muted = Color(0xFF9FB0C2);
+
+  late final AnimationController _controller;
+  bool _completed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 1),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed) {
+          _completed = true;
+          widget.onConfirmed();
+          _controller.reset();
+        }
+      });
+  }
+
+  void _onDown() {
+    _completed = false;
+    _controller.forward(from: 0);
+  }
+
+  void _onUp() {
+    if (_completed) {
+      _completed = false;
+      return;
+    }
+    _controller.reverse();
+    widget.onShortPress();
+  }
+
+  void _onCancel() {
+    if (_completed) return;
+    _controller.reverse();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = widget.color;
+    return GestureDetector(
+      onTapDown: (_) => _onDown(),
+      onTapUp: (_) => _onUp(),
+      onTapCancel: _onCancel,
+      child: Container(
+        decoration: BoxDecoration(
+          color: color.withOpacity(.10),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: color.withOpacity(.55)),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(17),
+          child: Stack(
             children: [
-              Icon(icon, color: color, size: 32),
-              const SizedBox(height: 8),
-              Text(label, style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
-              const SizedBox(height: 4),
-              Text(subtitle, style: const TextStyle(color: muted, fontSize: 10)),
+              Positioned.fill(
+                child: AnimatedBuilder(
+                  animation: _controller,
+                  builder: (context, child) {
+                    return Align(
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: _controller.value,
+                        heightFactor: 1,
+                        child: ColoredBox(color: color.withOpacity(.28)),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 14),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Column(
+                    children: [
+                      Icon(widget.icon, color: color, size: 32),
+                      const SizedBox(height: 8),
+                      Text(widget.label, style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
+                      const SizedBox(height: 4),
+                      const Text('Hold 1 sec', style: TextStyle(color: muted, fontSize: 10)),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
         ),
