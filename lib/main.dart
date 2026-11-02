@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'faults_page.dart';
 import 'settings_page.dart';
 import 'splash_page.dart';
+import 'about_page.dart';
 
 void main() => runApp(const ZyvoltApp());
 
@@ -235,6 +236,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   border: Border.all(color: orange.withOpacity(.5)),
                 ),
                 child: const Text('DEMO', style: TextStyle(color: orange, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1)),
+              ),
+              IconButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AboutPage())),
+                icon: const Icon(Icons.info_outline, color: muted),
+                tooltip: 'About',
               ),
             ],
           ),
