@@ -30,7 +30,6 @@ flutter_launcher_icons:
 
 flutter_native_splash:
   color: "#1B2D42"
-  image: "file_000000003ec48208af56d581a069948c.png"
   android: true
   ios: false
   web: false
