@@ -30,6 +30,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   bool unlocked = false;
   bool autoSet = true;
+  bool saving = false;
   String? pwError;
   final TextEditingController pwController = TextEditingController();
 
@@ -61,8 +62,9 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _showMessage(String text, {int seconds = 2}) {
+    if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
+    messenger.clearSnackBars();
     messenger.showSnackBar(
       SnackBar(
         content: Text(
@@ -100,8 +102,9 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _saveAll() async {
-    _showMessage('Saving...', seconds: 10);
-    String message;
+    if (saving) return;
+    setState(() => saving = true);
+    String message = 'Saved on this phone';
     try {
       final prefs = await SharedPreferences.getInstance();
       for (int i = 0; i < autoItems.length; i++) {
@@ -110,11 +113,11 @@ class _SettingsPageState extends State<SettingsPage> {
       for (int i = 0; i < manualItems.length; i++) {
         await prefs.setInt('v2_manual_$i', manualItems[i].value);
       }
-      message = 'Saved on this phone';
     } catch (_) {
       message = 'Save failed';
     }
     if (!mounted) return;
+    setState(() => saving = false);
     _showMessage(message, seconds: 2);
   }
 
@@ -245,9 +248,9 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(width: 12),
           Expanded(
             child: FilledButton.icon(
-              onPressed: _saveAll,
+              onPressed: saving ? null : _saveAll,
               icon: const Icon(Icons.save_outlined),
-              label: const Text('SAVE'),
+              label: Text(saving ? 'SAVING...' : 'SAVE'),
               style: FilledButton.styleFrom(backgroundColor: orange, foregroundColor: Colors.black),
             ),
           ),
