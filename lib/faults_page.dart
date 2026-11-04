@@ -26,12 +26,27 @@ class FaultEntry {
   FaultEntry(this.type, this.time);
 }
 
-/// Shared list of active faults. HOME and FAULTS both read this.
-/// Later, the ESP32/controller messages will fill this list.
-final ValueNotifier<List<FaultEntry>> faultStore = ValueNotifier<List<FaultEntry>>(<FaultEntry>[]);
+/// Every controller has its own list of active faults.
+/// HOME and FAULTS of the same controller read the same list.
+/// Later, the ESP32/controller messages will fill these lists.
+final Map<String, ValueNotifier<List<FaultEntry>>> _faultStores = {};
+
+ValueNotifier<List<FaultEntry>> faultStoreFor(String controllerId) {
+  return _faultStores.putIfAbsent(
+    controllerId,
+    () => ValueNotifier<List<FaultEntry>>(<FaultEntry>[]),
+  );
+}
 
 class FaultsPage extends StatefulWidget {
-  const FaultsPage({super.key});
+  final String controllerId;
+  final String controllerName;
+
+  const FaultsPage({
+    super.key,
+    required this.controllerId,
+    required this.controllerName,
+  });
 
   @override
   State<FaultsPage> createState() => _FaultsPageState();
@@ -47,25 +62,31 @@ class _FaultsPageState extends State<FaultsPage> {
 
   int nextSample = 0;
 
+  ValueNotifier<List<FaultEntry>> get store => faultStoreFor(widget.controllerId);
+
   void addSample() {
     final entry = FaultEntry(kFaultTypes[nextSample % kFaultTypes.length], 'Demo entry');
     nextSample++;
-    faultStore.value = [entry, ...faultStore.value];
+    store.value = [entry, ...store.value];
   }
 
   void clearAll() {
-    faultStore.value = <FaultEntry>[];
+    store.value = <FaultEntry>[];
   }
 
   void acknowledgeAlarms() {
-    faultStore.value = faultStore.value.where((f) => f.type.warning).toList();
+    store.value = store.value.where((f) => f.type.warning).toList();
+    _snack('Alarms acknowledged on this phone');
+  }
+
+  void _snack(String text) {
     final messenger = ScaffoldMessenger.of(context);
     messenger.clearSnackBars();
     messenger.showSnackBar(
       SnackBar(
-        content: const Text(
-          'Alarms acknowledged on this phone',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+        content: Text(
+          text,
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
         ),
         backgroundColor: panel,
         behavior: SnackBarBehavior.floating,
@@ -77,7 +98,7 @@ class _FaultsPageState extends State<FaultsPage> {
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<List<FaultEntry>>(
-      valueListenable: faultStore,
+      valueListenable: store,
       builder: (context, faults, _) {
         final alarmList = faults.where((f) => !f.type.warning).toList();
         final warningList = faults.where((f) => f.type.warning).toList();
@@ -88,6 +109,11 @@ class _FaultsPageState extends State<FaultsPage> {
             padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
             children: [
               const Text('FAULTS', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, letterSpacing: 2)),
+              const SizedBox(height: 4),
+              Text(
+                widget.controllerName,
+                style: const TextStyle(color: orange, fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 1.2),
+              ),
               const SizedBox(height: 6),
               const Text(
                 'DEMO only. Real faults will come from the controller after ESP32 communication is set up. Acknowledge clears the alarm on this phone only.',
@@ -127,7 +153,7 @@ class _FaultsPageState extends State<FaultsPage> {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: alarmList.isEmpty ? null : () => _hint(context),
+                  onPressed: alarmList.isEmpty ? null : () => _snack('Hold the button to acknowledge'),
                   onLongPress: alarmList.isEmpty ? null : acknowledgeAlarms,
                   icon: const Icon(Icons.check_circle_outline),
                   label: const Text('HOLD TO ACKNOWLEDGE ALARMS'),
@@ -164,22 +190,6 @@ class _FaultsPageState extends State<FaultsPage> {
           ),
         );
       },
-    );
-  }
-
-  void _hint(BuildContext context) {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.clearSnackBars();
-    messenger.showSnackBar(
-      SnackBar(
-        content: const Text(
-          'Hold the button to acknowledge',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-        ),
-        backgroundColor: panel,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
     );
   }
 
