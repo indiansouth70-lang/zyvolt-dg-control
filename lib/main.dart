@@ -1,13 +1,21 @@
 import 'package:flutter/material.dart';
 
+import 'about_page.dart';
+import 'controller_list_page.dart';
+import 'controllers.dart';
 import 'faults_page.dart';
 import 'settings_page.dart';
 import 'splash_page.dart';
-import 'about_page.dart';
 
 void main() => runApp(const ZyvoltApp());
 
 const String kLogoPath = 'file_000000003ec48208af56d581a069948c.png';
+
+void openControllerPage(BuildContext context, ControllerInfo controller) {
+  Navigator.of(context).push(
+    MaterialPageRoute(builder: (_) => RootShell(controller: controller)),
+  );
+}
 
 class ZyvoltApp extends StatelessWidget {
   const ZyvoltApp({super.key});
@@ -27,13 +35,17 @@ class ZyvoltApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const SplashPage(next: RootShell()),
+      home: SplashPage(
+        next: ControllerListPage(openController: openControllerPage),
+      ),
     );
   }
 }
 
 class RootShell extends StatefulWidget {
-  const RootShell({super.key});
+  final ControllerInfo controller;
+
+  const RootShell({super.key, required this.controller});
 
   @override
   State<RootShell> createState() => _RootShellState();
@@ -84,17 +96,26 @@ class _RootShellState extends State<RootShell> {
 
   @override
   Widget build(BuildContext context) {
+    final c = widget.controller;
     final List<int> visible = showSettings ? [0, 1, 2] : [0, 2];
     return Scaffold(
       body: IndexedStack(
         index: tabIndex,
         children: [
           DashboardScreen(
+            controller: c,
             onSecretUnlock: _openSettings,
             onOpenFaults: () => _goTo(2),
           ),
-          SettingsPage(isActive: tabIndex == 1),
-          const FaultsPage(),
+          SettingsPage(
+            controllerId: c.id,
+            controllerName: c.name,
+            isActive: tabIndex == 1,
+          ),
+          FaultsPage(
+            controllerId: c.id,
+            controllerName: c.name,
+          ),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -109,11 +130,13 @@ class _RootShellState extends State<RootShell> {
 }
 
 class DashboardScreen extends StatefulWidget {
+  final ControllerInfo controller;
   final VoidCallback onSecretUnlock;
   final VoidCallback onOpenFaults;
 
   const DashboardScreen({
     super.key,
+    required this.controller,
     required this.onSecretUnlock,
     required this.onOpenFaults,
   });
@@ -157,7 +180,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void showDemoNotice(String action) {
-    _showSnack('$action — DEMO UI only. ESP32 connection is not active.');
+    _showSnack('${widget.controller.name} — $action — DEMO UI only. ESP32 connection is not active.');
   }
 
   void _onLogoTap() {
@@ -179,7 +202,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: panel,
-        title: const Text('Change mode?'),
+        title: Text('Change mode? (${widget.controller.name})'),
         content: Text('Switch to ${newMode ? 'AUTO' : 'MANUAL'} mode?'),
         actions: [
           TextButton(
@@ -203,7 +226,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<List<FaultEntry>>(
-      valueListenable: faultStore,
+      valueListenable: faultStoreFor(widget.controller.id),
       builder: (context, faults, _) {
         final alarmList = faults.where((f) => !f.type.warning).toList();
         final warningList = faults.where((f) => f.type.warning).toList();
@@ -218,20 +241,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
             children: [
               Row(
                 children: [
+                  IconButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(Icons.arrow_back, color: muted),
+                    tooltip: 'Back',
+                    visualDensity: VisualDensity.compact,
+                  ),
                   GestureDetector(
                     onTap: _onLogoTap,
                     child: ClipOval(
                       child: Image.asset(
                         kLogoPath,
-                        width: 56,
-                        height: 56,
+                        width: 48,
+                        height: 48,
                         fit: BoxFit.cover,
-                        cacheWidth: 200,
+                        cacheWidth: 160,
                         errorBuilder: (context, error, stack) => Container(
-                          width: 56,
-                          height: 56,
+                          width: 48,
+                          height: 48,
                           color: panel,
-                          child: const Icon(Icons.bolt, color: orange, size: 30),
+                          child: const Icon(Icons.bolt, color: orange, size: 26),
                         ),
                       ),
                     ),
@@ -241,11 +270,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('ZYVOLT', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, letterSpacing: 2)),
+                        Text('ZYVOLT', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 2)),
                         Text('DG CONTROL SYSTEM', style: TextStyle(fontSize: 10, color: muted, letterSpacing: 1.7)),
                       ],
                     ),
                   ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AboutPage())),
+                    icon: const Icon(Icons.info_outline, color: muted),
+                    tooltip: 'About',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.controller.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: orange, fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 1.2),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                     decoration: BoxDecoration(
@@ -255,14 +303,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     child: const Text('DEMO', style: TextStyle(color: orange, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1)),
                   ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AboutPage())),
-                    icon: const Icon(Icons.info_outline, color: muted),
-                    tooltip: 'About',
-                  ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               if (top != null) _faultBanner(top, faults.length),
               const SizedBox(height: 8),
               Container(
