@@ -1,4 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'controllers.dart';
 
 class FaultType {
   final String name;
@@ -22,13 +27,47 @@ const List<FaultType> kFaultTypes = [
 
 class FaultEntry {
   final FaultType type;
-  final String time;
-  FaultEntry(this.type, this.time);
+  final DateTime at;
+  FaultEntry(this.type, this.at);
 }
 
-/// Every controller has its own list of active faults.
+class HistoryItem {
+  final String name;
+  final bool warning;
+  final DateTime at;
+  final DateTime? ackAt;
+
+  const HistoryItem(this.name, this.warning, this.at, {this.ackAt});
+
+  HistoryItem withAck(DateTime when) => HistoryItem(name, warning, at, ackAt: when);
+
+  Map<String, dynamic> toJson() => {
+        'n': name,
+        'w': warning,
+        't': at.millisecondsSinceEpoch,
+        'a': ackAt?.millisecondsSinceEpoch,
+      };
+
+  factory HistoryItem.fromJson(Map<String, dynamic> json) {
+    final a = json['a'];
+    return HistoryItem(
+      (json['n'] ?? '').toString(),
+      json['w'] == true,
+      DateTime.fromMillisecondsSinceEpoch((json['t'] as num).toInt()),
+      ackAt: a == null ? null : DateTime.fromMillisecondsSinceEpoch((a as num).toInt()),
+    );
+  }
+}
+
+const int kMaxHistory = 100;
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+String formatTime(DateTime d) =>
+    '${_two(d.day)}-${_two(d.month)}-${d.year} ${_two(d.hour)}:${_two(d.minute)}:${_two(d.second)}';
+
+/// Every controller has its own list of ACTIVE faults.
 /// HOME and FAULTS of the same controller read the same list.
-/// Later, the ESP32/controller messages will fill these lists.
 final Map<String, ValueNotifier<List<FaultEntry>>> _faultStores = {};
 
 ValueNotifier<List<FaultEntry>> faultStoreFor(String controllerId) {
@@ -36,6 +75,93 @@ ValueNotifier<List<FaultEntry>> faultStoreFor(String controllerId) {
     controllerId,
     () => ValueNotifier<List<FaultEntry>>(<FaultEntry>[]),
   );
+}
+
+/// Every controller also has its own saved HISTORY (kept on this phone).
+final Map<String, ValueNotifier<List<HistoryItem>>> _historyStores = {};
+
+ValueNotifier<List<HistoryItem>> historyStoreFor(String controllerId) {
+  return _historyStores.putIfAbsent(
+    controllerId,
+    () => ValueNotifier<List<HistoryItem>>(<HistoryItem>[]),
+  );
+}
+
+String _historyKey(String controllerId) => '${settingsKeyPrefix(controllerId)}history';
+
+final Map<String, Future<void>> _historyLoads = {};
+
+Future<void> ensureHistoryLoaded(String controllerId) {
+  return _historyLoads.putIfAbsent(controllerId, () => _loadHistory(controllerId));
+}
+
+Future<void> _loadHistory(String controllerId) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_historyKey(controllerId));
+    if (raw == null || raw.isEmpty) return;
+    final decoded = jsonDecode(raw) as List<dynamic>;
+    historyStoreFor(controllerId).value = decoded
+        .map((e) => HistoryItem.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  } catch (_) {
+    // If loading fails, the history starts empty.
+  }
+}
+
+Future<void> _saveHistory(String controllerId) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final items = historyStoreFor(controllerId).value;
+    if (items.isEmpty) {
+      await prefs.remove(_historyKey(controllerId));
+    } else {
+      await prefs.setString(_historyKey(controllerId), jsonEncode(items.map((h) => h.toJson()).toList()));
+    }
+  } catch (_) {
+    // If saving fails, the history still works until the app is closed.
+  }
+}
+
+/// Call this when a fault happens. (Now used by SAMPLE; later by the ESP32 messages.)
+Future<void> reportFault(String controllerId, FaultType type) async {
+  await ensureHistoryLoaded(controllerId);
+  final now = DateTime.now();
+  final store = faultStoreFor(controllerId);
+  store.value = [FaultEntry(type, now), ...store.value];
+
+  final hist = historyStoreFor(controllerId);
+  var list = [HistoryItem(type.name, type.warning, now), ...hist.value];
+  if (list.length > kMaxHistory) {
+    list = list.sublist(0, kMaxHistory);
+  }
+  hist.value = list;
+  await _saveHistory(controllerId);
+}
+
+Future<void> acknowledgeAlarms(String controllerId) async {
+  await ensureHistoryLoaded(controllerId);
+  final now = DateTime.now();
+  final store = faultStoreFor(controllerId);
+  final alarmNames = store.value.where((f) => !f.type.warning).map((f) => f.type.name).toList();
+  store.value = store.value.where((f) => f.type.warning).toList();
+
+  final hist = historyStoreFor(controllerId);
+  final list = [...hist.value];
+  for (final name in alarmNames) {
+    final i = list.indexWhere((h) => h.name == name && h.ackAt == null);
+    if (i >= 0) {
+      list[i] = list[i].withAck(now);
+    }
+  }
+  hist.value = list;
+  await _saveHistory(controllerId);
+}
+
+Future<void> clearHistory(String controllerId) async {
+  await ensureHistoryLoaded(controllerId);
+  historyStoreFor(controllerId).value = <HistoryItem>[];
+  await _saveHistory(controllerId);
 }
 
 class FaultsPage extends StatefulWidget {
@@ -63,20 +189,32 @@ class _FaultsPageState extends State<FaultsPage> {
   int nextSample = 0;
 
   ValueNotifier<List<FaultEntry>> get store => faultStoreFor(widget.controllerId);
+  ValueNotifier<List<HistoryItem>> get history => historyStoreFor(widget.controllerId);
 
-  void addSample() {
-    final entry = FaultEntry(kFaultTypes[nextSample % kFaultTypes.length], 'Demo entry');
-    nextSample++;
-    store.value = [entry, ...store.value];
+  @override
+  void initState() {
+    super.initState();
+    ensureHistoryLoaded(widget.controllerId);
   }
 
-  void clearAll() {
+  void addSample() {
+    final type = kFaultTypes[nextSample % kFaultTypes.length];
+    nextSample++;
+    reportFault(widget.controllerId, type);
+  }
+
+  void clearActive() {
     store.value = <FaultEntry>[];
   }
 
-  void acknowledgeAlarms() {
-    store.value = store.value.where((f) => f.type.warning).toList();
-    _snack('Alarms acknowledged on this phone');
+  Future<void> _acknowledge() async {
+    await acknowledgeAlarms(widget.controllerId);
+    if (mounted) _snack('Alarms acknowledged on this phone');
+  }
+
+  Future<void> _clearHistory() async {
+    await clearHistory(widget.controllerId);
+    if (mounted) _snack('History cleared');
   }
 
   void _snack(String text) {
@@ -97,9 +235,11 @@ class _FaultsPageState extends State<FaultsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<List<FaultEntry>>(
-      valueListenable: store,
-      builder: (context, faults, _) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([store, history]),
+      builder: (context, _) {
+        final faults = store.value;
+        final items = history.value;
         final alarmList = faults.where((f) => !f.type.warning).toList();
         final warningList = faults.where((f) => f.type.warning).toList();
         final ordered = [...alarmList, ...warningList];
@@ -141,29 +281,22 @@ class _FaultsPageState extends State<FaultsPage> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: faults.isEmpty ? null : clearAll,
+                      onPressed: faults.isEmpty ? null : clearActive,
                       icon: const Icon(Icons.delete_outline),
-                      label: const Text('CLEAR ALL'),
+                      label: const Text('CLEAR ACTIVE'),
                       style: OutlinedButton.styleFrom(foregroundColor: orange, side: const BorderSide(color: orange)),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: alarmList.isEmpty ? null : () => _snack('Hold the button to acknowledge'),
-                  onLongPress: alarmList.isEmpty ? null : acknowledgeAlarms,
-                  icon: const Icon(Icons.check_circle_outline),
-                  label: const Text('HOLD TO ACKNOWLEDGE ALARMS'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: red,
-                    foregroundColor: Colors.black,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    textStyle: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1),
-                  ),
-                ),
+              _HoldFillButton(
+                label: 'ACKNOWLEDGE ALARMS',
+                icon: Icons.check_circle_outline,
+                color: red,
+                enabled: alarmList.isNotEmpty,
+                onConfirmed: _acknowledge,
+                onShortPress: () => _snack('Hold the button for 1 second'),
               ),
               const SizedBox(height: 14),
               if (faults.isEmpty)
@@ -186,6 +319,41 @@ class _FaultsPageState extends State<FaultsPage> {
                 )
               else
                 for (final f in ordered) _faultTile(f),
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  const Icon(Icons.history, color: orange, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'HISTORY (${items.length})',
+                      style: const TextStyle(color: muted, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Saved on this phone. Latest 100 faults of this controller.',
+                style: TextStyle(color: muted, fontSize: 10, height: 1.4),
+              ),
+              const SizedBox(height: 10),
+              _HoldFillButton(
+                label: 'CLEAR HISTORY',
+                icon: Icons.delete_sweep_outlined,
+                color: orange,
+                enabled: items.isNotEmpty,
+                onConfirmed: _clearHistory,
+                onShortPress: () => _snack('Hold the button for 1 second'),
+              ),
+              const SizedBox(height: 12),
+              if (items.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text('No history yet.', style: TextStyle(color: muted, fontSize: 12)),
+                )
+              else
+                for (final h in items) _historyTile(h),
             ],
           ),
         );
@@ -234,11 +402,181 @@ class _FaultsPageState extends State<FaultsPage> {
                 const SizedBox(height: 3),
                 Text(f.type.meaning, style: const TextStyle(color: Colors.white, fontSize: 12)),
                 const SizedBox(height: 3),
-                Text(f.time, style: const TextStyle(color: muted, fontSize: 11)),
+                Text(formatTime(f.at), style: const TextStyle(color: muted, fontSize: 11)),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _historyTile(HistoryItem h) {
+    final Color color = h.warning ? amber : red;
+    final IconData icon = h.warning ? Icons.info_outline : Icons.warning_amber_rounded;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withOpacity(.05),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withOpacity(.25)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(h.name, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 13)),
+                const SizedBox(height: 2),
+                Text(formatTime(h.at), style: const TextStyle(color: muted, fontSize: 11)),
+                if (h.ackAt != null) ...[
+                  const SizedBox(height: 2),
+                  Text('Acknowledged ${formatTime(h.ackAt!)}', style: const TextStyle(color: cyan, fontSize: 11)),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A full-width button that only fires after being held for 1 second.
+class _HoldFillButton extends StatefulWidget {
+  final String label;
+  final IconData icon;
+  final Color color;
+  final bool enabled;
+  final VoidCallback onConfirmed;
+  final VoidCallback onShortPress;
+
+  const _HoldFillButton({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.enabled,
+    required this.onConfirmed,
+    required this.onShortPress,
+  });
+
+  @override
+  State<_HoldFillButton> createState() => _HoldFillButtonState();
+}
+
+class _HoldFillButtonState extends State<_HoldFillButton> with SingleTickerProviderStateMixin {
+  static const muted = Color(0xFF9FB0C2);
+
+  late final AnimationController _controller;
+  bool _completed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 1),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed) {
+          _completed = true;
+          widget.onConfirmed();
+          _controller.reset();
+        }
+      });
+  }
+
+  void _onDown() {
+    if (!widget.enabled) return;
+    _completed = false;
+    _controller.forward(from: 0);
+  }
+
+  void _onUp() {
+    if (!widget.enabled) return;
+    if (_completed) {
+      _completed = false;
+      return;
+    }
+    _controller.reverse();
+    widget.onShortPress();
+  }
+
+  void _onCancel() {
+    if (_completed) return;
+    _controller.reverse();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = widget.color;
+    return Opacity(
+      opacity: widget.enabled ? 1 : .4,
+      child: GestureDetector(
+        onTapDown: (_) => _onDown(),
+        onTapUp: (_) => _onUp(),
+        onTapCancel: _onCancel,
+        child: Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: color.withOpacity(.10),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: color.withOpacity(.55)),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(13),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: AnimatedBuilder(
+                    animation: _controller,
+                    builder: (context, child) {
+                      return Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: _controller.value,
+                          heightFactor: 1,
+                          child: ColoredBox(color: color.withOpacity(.28)),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 12),
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(widget.icon, color: color, size: 20),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              widget.label,
+                              style: TextStyle(color: color, fontSize: 14, fontWeight: FontWeight.w900, letterSpacing: 1),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      const Text('Hold 1 sec', style: TextStyle(color: muted, fontSize: 10)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
