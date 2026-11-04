@@ -14,6 +14,11 @@ workflows:
       - name: Install dependencies
         script: flutter pub get
 
+      - name: Set min Android SDK version
+        script: |
+          sed -i.bak 's/minSdkVersion = flutter.minSdkVersion/minSdkVersion = 21/' android/app/build.gradle || true
+          sed -i.bak 's/minSdk = flutter.minSdkVersion/minSdk = 21/' android/app/build.gradle || true
+
       - name: Prepare round icons
         script: |
           python3 -m venv /tmp/iconvenv
@@ -28,6 +33,27 @@ workflows:
 
       - name: Set app name
         script: sed -i.bak 's/android:label="[^"]*"/android:label="ZYVOLT DG CONTROL"/' android/app/src/main/AndroidManifest.xml
+
+      - name: Add Bluetooth permissions to AndroidManifest
+        script: |
+          python3 -c '
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r") as f:
+              content = f.read()
+          perms = """
+              <!-- Bluetooth permissions for Android 11 and older -->
+              <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+              <!-- Bluetooth permissions for Android 12, 13, 14+ -->
+              <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+          """
+          if "</manifest>" in content and "BLUETOOTH_SCAN" not in content:
+              content = content.replace("</manifest>", perms + "\n</manifest>")
+              with open(manifest_path, "w") as f:
+                  f.write(content)
+          '
 
       - name: Show app id
         script: grep -rn "applicationId" android/app --include="build.gradle*" || true
