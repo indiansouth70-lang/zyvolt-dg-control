@@ -14,6 +14,12 @@ workflows:
       - name: Install dependencies
         script: flutter pub get
 
+      - name: Prepare round icons
+        script: |
+          python3 -m venv /tmp/iconvenv
+          /tmp/iconvenv/bin/pip install pillow
+          /tmp/iconvenv/bin/python make_icons.py
+
       - name: Generate launcher icon
         script: dart run flutter_launcher_icons
 
