@@ -26,7 +26,9 @@ flutter:
 flutter_launcher_icons:
   android: true
   ios: false
-  image_path: "file_000000003ec48208af56d581a069948c.png"
+  image_path: "icon_full.png"
+  adaptive_icon_background: "#000000"
+  adaptive_icon_foreground: "icon_foreground.png"
 
 flutter_native_splash:
   color: "#1B2D42"
