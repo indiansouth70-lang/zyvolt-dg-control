@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'controllers.dart';
+
 class SettingItem {
   final String label;
   final String unit;
@@ -13,9 +15,16 @@ class SettingItem {
 }
 
 class SettingsPage extends StatefulWidget {
+  final String controllerId;
+  final String controllerName;
   final bool isActive;
 
-  const SettingsPage({super.key, this.isActive = true});
+  const SettingsPage({
+    super.key,
+    required this.controllerId,
+    required this.controllerName,
+    this.isActive = true,
+  });
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -55,6 +64,8 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 3),
   ];
 
+  String get _prefix => settingsKeyPrefix(widget.controllerId);
+
   @override
   void initState() {
     super.initState();
@@ -84,13 +95,13 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         for (int i = 0; i < autoItems.length; i++) {
-          final v = prefs.getInt('v2_auto_$i');
+          final v = prefs.getInt('${_prefix}auto_$i');
           if (v != null) {
             autoItems[i].value = v.clamp(autoItems[i].min, autoItems[i].max);
           }
         }
         for (int i = 0; i < manualItems.length; i++) {
-          final v = prefs.getInt('v2_manual_$i');
+          final v = prefs.getInt('${_prefix}manual_$i');
           if (v != null) {
             manualItems[i].value = v.clamp(manualItems[i].min, manualItems[i].max);
           }
@@ -108,10 +119,10 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       for (int i = 0; i < autoItems.length; i++) {
-        await prefs.setInt('v2_auto_$i', autoItems[i].value);
+        await prefs.setInt('${_prefix}auto_$i', autoItems[i].value);
       }
       for (int i = 0; i < manualItems.length; i++) {
-        await prefs.setInt('v2_manual_$i', manualItems[i].value);
+        await prefs.setInt('${_prefix}manual_$i', manualItems[i].value);
       }
     } catch (_) {
       message = 'Save failed';
@@ -163,6 +174,11 @@ class _SettingsPageState extends State<SettingsPage> {
         padding: const EdgeInsets.fromLTRB(18, 14, 18, 110),
         children: [
           const Text('SETTINGS', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, letterSpacing: 2)),
+          const SizedBox(height: 4),
+          Text(
+            widget.controllerName,
+            style: const TextStyle(color: orange, fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 1.2),
+          ),
           const SizedBox(height: 6),
           const Text('Values are saved on this phone only. They are not sent to the controller yet.',
               style: TextStyle(color: muted, fontSize: 11, height: 1.4)),
