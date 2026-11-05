@@ -8,6 +8,9 @@ workflows:
         - zyvolt_keystore
       flutter: stable
     scripts:
+      - name: Generate Android project files
+        script: |
+          flutter create . --platforms=android
       - name: Get Flutter packages
         script: |
           flutter packages pub get
@@ -15,7 +18,7 @@ workflows:
         script: |
           flutter build apk --release
     artifacts:
-      - build/*/outputs//.apk
+      - build/**/outputs/**/*.apk
     publishing:
       email:
         recipients:
