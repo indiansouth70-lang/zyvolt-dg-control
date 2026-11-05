@@ -9,9 +9,12 @@ class SettingItem {
   final int min;
   final int max;
   final int step;
+  final int defaultValue;
   int value;
 
-  SettingItem(this.label, this.unit, this.min, this.max, this.step, this.value);
+  SettingItem(this.label, this.unit, this.min, this.max, this.step, int start)
+      : defaultValue = start,
+        value = start;
 }
 
 class SettingsPage extends StatefulWidget {
@@ -89,6 +92,8 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  // Loads the values saved on the phone. If nothing is saved for an item,
+  // the item goes back to its default value. Unsaved changes are discarded.
   Future<void> _loadSaved() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -96,19 +101,19 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() {
         for (int i = 0; i < autoItems.length; i++) {
           final v = prefs.getInt('${_prefix}auto_$i');
-          if (v != null) {
-            autoItems[i].value = v.clamp(autoItems[i].min, autoItems[i].max);
-          }
+          autoItems[i].value = v == null
+              ? autoItems[i].defaultValue
+              : v.clamp(autoItems[i].min, autoItems[i].max);
         }
         for (int i = 0; i < manualItems.length; i++) {
           final v = prefs.getInt('${_prefix}manual_$i');
-          if (v != null) {
-            manualItems[i].value = v.clamp(manualItems[i].min, manualItems[i].max);
-          }
+          manualItems[i].value = v == null
+              ? manualItems[i].defaultValue
+              : v.clamp(manualItems[i].min, manualItems[i].max);
         }
       });
     } catch (_) {
-      // If loading fails, the default values stay.
+      // If loading fails, the current values stay.
     }
   }
 
@@ -135,11 +140,13 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void didUpdateWidget(covariant SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Auto lock: when the user leaves the SETTINGS tab, lock again.
+    // Auto lock: when the user leaves the SETTINGS tab, lock again
+    // and drop any changes that were not saved.
     if (oldWidget.isActive && !widget.isActive) {
       unlocked = false;
       pwError = null;
       pwController.clear();
+      _loadSaved();
     }
   }
 
@@ -165,6 +172,11 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() {
       item.value = (item.value + direction * item.step).clamp(item.min, item.max);
     });
+  }
+
+  void _lockNow() {
+    setState(() => unlocked = false);
+    _loadSaved();
   }
 
   @override
@@ -255,7 +267,7 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           Expanded(
             child: OutlinedButton.icon(
-              onPressed: () => setState(() => unlocked = false),
+              onPressed: _lockNow,
               icon: const Icon(Icons.lock_outline),
               label: const Text('LOCK'),
               style: OutlinedButton.styleFrom(foregroundColor: cyan, side: const BorderSide(color: cyan)),
