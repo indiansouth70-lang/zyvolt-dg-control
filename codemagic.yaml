@@ -103,7 +103,11 @@ workflows:
           flutter build apk --release
       - name: Show APK signer
         script: |
-          keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk || true
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "SDK folder: $SDK"
+          APKSIGNER=$(find "$SDK/build-tools" -name apksigner -type f | sort | tail -1)
+          echo "apksigner: $APKSIGNER"
+          "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk || true
     artifacts:
       - build/app/outputs/flutter-apk/app-release.apk
     publishing:
