@@ -6,8 +6,6 @@ workflows:
     environment:
       android_signing:
         - zyvolt_keystore
-      groups:
-        - google_play
       flutter: stable
     scripts:
       - name: Set up local.properties
@@ -23,5 +21,3 @@ workflows:
       email:
         recipients:
           - indiansouth70-lang@gmail.com
-        notify:
-          on_build_failure: true
