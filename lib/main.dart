@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'about_page.dart';
+import 'ble_link.dart';
 import 'controller_list_page.dart';
 import 'controllers.dart';
 import 'faults_page.dart';
@@ -148,7 +149,10 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   bool autoMode = true;
   bool demoRunning = false;
-  bool bluetoothConnected = false;
+
+  // Real Bluetooth link (READ ONLY). It looks for a BLE device with the
+  // same name as this controller's saved name.
+  late final BleLink _ble;
 
   // Demo values for the controller display card.
   // Real values will come from the controller after ESP32 communication is set up.
@@ -165,6 +169,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
   static const muted = Color(0xFF9FB0C2);
   static const red = Color(0xFFFF5964);
   static const amber = Color(0xFFFFC857);
+
+  @override
+  void initState() {
+    super.initState();
+    _ble = BleLink(widget.controller.name);
+  }
+
+  @override
+  void dispose() {
+    _ble.dispose();
+    super.dispose();
+  }
 
   void _showSnack(String text) {
     final messenger = ScaffoldMessenger.of(context);
@@ -443,35 +459,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white.withOpacity(.06))),
-                child: Row(
-                  children: [
-                    Icon(bluetoothConnected ? Icons.bluetooth_connected : Icons.bluetooth_disabled,
-                        color: bluetoothConnected ? cyan : muted, size: 27),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('ESP32 BLUETOOTH', style: TextStyle(fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 4),
-                          Text(bluetoothConnected ? 'Connected (DEMO)' : 'Not connected', style: const TextStyle(color: muted, fontSize: 12)),
-                        ],
-                      ),
-                    ),
-                    OutlinedButton(
-                      onPressed: () {
-                        setState(() => bluetoothConnected = !bluetoothConnected);
-                        showDemoNotice(bluetoothConnected ? 'Connect tapped' : 'Disconnect tapped');
-                      },
-                      style: OutlinedButton.styleFrom(foregroundColor: cyan, side: const BorderSide(color: cyan)),
-                      child: Text(bluetoothConnected ? 'DISCONNECT' : 'CONNECT'),
-                    ),
-                  ],
-                ),
-              ),
+              _bluetoothCard(),
               const SizedBox(height: 16),
               Container(
                 padding: const EdgeInsets.all(15),
@@ -530,6 +518,75 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               const SizedBox(height: 18),
               const Center(child: Text('ZYVOLT ELECTRICAL  •  VERSION 1.0.0', style: TextStyle(color: Color(0xFF6F8296), fontSize: 9, letterSpacing: 1))),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _bluetoothCard() {
+    return ListenableBuilder(
+      listenable: _ble,
+      builder: (context, _) {
+        final bool on = _ble.connected;
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: panel,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: Colors.white.withOpacity(.06)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(on ? Icons.bluetooth_connected : Icons.bluetooth_disabled,
+                      color: on ? cyan : muted, size: 27),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('ESP32 BLUETOOTH', style: TextStyle(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 4),
+                        Text(_ble.status, style: const TextStyle(color: muted, fontSize: 12, height: 1.3)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: _ble.busy ? null : (on ? _ble.disconnect : _ble.connect),
+                    style: OutlinedButton.styleFrom(foregroundColor: cyan, side: const BorderSide(color: cyan)),
+                    child: Text(_ble.busy ? 'WAIT...' : (on ? 'DISCONNECT' : 'CONNECT')),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Looking for a controller named "${widget.controller.name}". Read only test.',
+                style: const TextStyle(color: muted, fontSize: 10, height: 1.4),
+              ),
+              if (on || _ble.updates > 0) ...[
+                const SizedBox(height: 12),
+                const Text('LAST LINE RECEIVED', style: TextStyle(color: muted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F1B29),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    _ble.lastLine,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 14, color: cyan, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text('Updates received: ${_ble.updates}', style: const TextStyle(color: muted, fontSize: 10)),
+              ],
             ],
           ),
         );
