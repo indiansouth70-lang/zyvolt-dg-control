@@ -4,11 +4,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
-/// Reads the status line from one ESP32 controller over BLE.
-/// READ ONLY: this class never writes anything to the controller.
 class BleLink extends ChangeNotifier {
   static final Guid serviceUuid = Guid('4fafc201-1fb5-459e-8fcc-c5c9c331914b');
-  static final Guid statusUuid = Guid('beb5483e-36e1-4688-b7f5-ea07361b26a8');
+  static final Guid statusUuid  = Guid('beb5483e-36e1-4688-b7f5-ea07361b26a8'); // Read + Notify
+  static final Guid commandUuid = Guid('beb5483e-36e1-4688-b7f5-ea07361b26a9'); // Write
 
   final String deviceName;
 
@@ -20,11 +19,31 @@ class BleLink extends ChangeNotifier {
   bool busy = false;
   bool connected = false;
 
+  // Arduino UNO theke asha live data
+  String mode = 'AUTO';
+  String engineState = 'OFF';
+  String loadSource = 'NONE';
+  int mainsVolt = 0;
+  int dgVolt = 0;
+  bool mainsPresent = false;
+  bool dgPresent = false;
+  int faultCode = 0; // 0 = NONE, 1 = START FAIL, 2 = DG RUN FAIL
+  String systemText = 'OFFLINE';
+
+  bool get hasTelemetry => updates > 0;
+  bool get isAutoMode => mode == 'AUTO';
+  bool get isDgRunning => engineState == 'RUN' || engineState == 'CONFIRM';
+  int get activeVolt => loadSource == 'MAINS'
+      ? mainsVolt
+      : (loadSource == 'DG' ? dgVolt : 0);
+
   bool _disposed = false;
   BluetoothDevice? _device;
+  BluetoothCharacteristic? _commandChar;
   StreamSubscription<List<ScanResult>>? _scanSub;
   StreamSubscription<BluetoothConnectionState>? _connSub;
   StreamSubscription<List<int>>? _valueSub;
+  String _rxBuf = '';
 
   void _update(VoidCallback fn) {
     if (_disposed) return;
@@ -37,12 +56,45 @@ class BleLink extends ChangeNotifier {
     return (adv.isNotEmpty ? adv : r.device.platformName).trim().toLowerCase();
   }
 
-  void _onValue(List<int> bytes) {
-    final text = utf8.decode(bytes, allowMalformed: true);
+  void _parseLine(String line) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) return;
+
     _update(() {
-      lastLine = text;
+      lastLine = trimmed;
       updates++;
+
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+          final Map<String, dynamic> data =
+              jsonDecode(trimmed) as Map<String, dynamic>;
+          if (data['m'] is String) mode = (data['m'] as String).toUpperCase();
+          if (data['e'] is String) engineState = (data['e'] as String).toUpperCase();
+          if (data['l'] is String) loadSource = (data['l'] as String).toUpperCase();
+          if (data['mv'] is num) mainsVolt = (data['mv'] as num).round();
+          if (data['gv'] is num) dgVolt = (data['gv'] as num).round();
+          if (data['mp'] is num) mainsPresent = (data['mp'] as num) != 0;
+          if (data['dp'] is num) dgPresent = (data['dp'] as num) != 0;
+          if (data['f'] is num) faultCode = (data['f'] as num).round();
+          if (data['s'] is String) systemText = data['s'] as String;
+        } catch (_) {}
+      }
     });
+  }
+
+  void _onValue(List<int> bytes) {
+    final chunk = utf8.decode(bytes, allowMalformed: true);
+    if (!chunk.contains('\n') && chunk.trim().startsWith('{') && chunk.trim().endsWith('}')) {
+      _parseLine(chunk);
+      return;
+    }
+
+    _rxBuf += chunk;
+    final parts = _rxBuf.split(RegExp(r'\r?\n'));
+    _rxBuf = parts.removeLast();
+    for (final line in parts) {
+      _parseLine(line);
+    }
   }
 
   Future<void> connect() async {
@@ -53,6 +105,7 @@ class BleLink extends ChangeNotifier {
       status = 'Checking Bluetooth...';
       lastLine = '-';
       updates = 0;
+      _rxBuf = '';
     });
 
     try {
@@ -101,7 +154,7 @@ class BleLink extends ChangeNotifier {
       if (dev == null) {
         _update(() => status = scanError != null
             ? 'Scan failed: $scanError'
-            : '$deviceName not found. Is the controller powered on?');
+            : '$deviceName not found. Is ESP32 powered on?');
         return;
       }
 
@@ -112,47 +165,70 @@ class BleLink extends ChangeNotifier {
         if (s == BluetoothConnectionState.disconnected) {
           _valueSub?.cancel();
           _valueSub = null;
+          _commandChar = null;
           _update(() {
             connected = false;
             status = 'Disconnected';
+            systemText = 'OFFLINE';
           });
         }
       });
 
       await dev.connect(timeout: const Duration(seconds: 15));
-      _update(() => status = 'Connected. Looking for status data...');
+
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          await dev.requestMtu(185);
+        } catch (_) {}
+      }
+
+      _update(() => status = 'Discovering BLE channels...');
 
       final services = await dev.discoverServices();
       BluetoothCharacteristic? statusChar;
+      BluetoothCharacteristic? cmdChar;
+
       for (final s in services) {
         if (s.uuid == serviceUuid) {
           for (final c in s.characteristics) {
             if (c.uuid == statusUuid) statusChar = c;
+            if (c.uuid == commandUuid) cmdChar = c;
           }
         }
       }
 
+      _commandChar = cmdChar;
+
       if (statusChar == null) {
         _update(() {
           connected = true;
-          status = 'Connected, but the status data channel was not found';
+          status = 'Connected, but status channel was not found';
         });
         return;
       }
 
       final first = await statusChar.read();
-      _onValue(first);
+      if (first.isNotEmpty) {
+        _onValue(first);
+      }
 
       await statusChar.setNotifyValue(true);
       _valueSub = statusChar.onValueReceived.listen(_onValue);
 
       _update(() {
         connected = true;
-        status = 'Connected. Reading live data';
+        status = _commandChar != null
+            ? 'Connected (Live Read & Control)'
+            : 'Connected (Read-Only: command channel missing)';
       });
+
+      if (_commandChar != null) {
+        await sendCommand('SYS:STATUS');
+      }
     } catch (e) {
       _update(() {
         connected = false;
+        _commandChar = null;
         status = 'Error: $e';
       });
     } finally {
@@ -160,15 +236,35 @@ class BleLink extends ChangeNotifier {
     }
   }
 
+  Future<bool> sendCommand(String cmd) async {
+    if (!connected || _commandChar == null) {
+      _update(() => status = 'Not ready to send command');
+      return false;
+    }
+
+    try {
+      final bytes = utf8.encode('${cmd.trim()}\n');
+      final useWithoutResp = !_commandChar!.properties.write &&
+          _commandChar!.properties.writeWithoutResponse;
+      await _commandChar!.write(bytes, withoutResponse: useWithoutResp);
+      return true;
+    } catch (e) {
+      _update(() => status = 'Command error: $e');
+      return false;
+    }
+  }
+
   Future<void> disconnect() async {
     await _valueSub?.cancel();
     _valueSub = null;
+    _commandChar = null;
     try {
       await _device?.disconnect();
     } catch (_) {}
     _update(() {
       connected = false;
       status = 'Disconnected';
+      systemText = 'OFFLINE';
     });
   }
 
