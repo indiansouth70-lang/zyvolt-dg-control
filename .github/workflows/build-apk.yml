@@ -54,6 +54,37 @@ jobs:
           sed -i 's/android:label="[^"]*"/android:label="ZYVOLT DG CONTROL"/' android/app/src/main/AndroidManifest.xml
           grep android:label android/app/src/main/AndroidManifest.xml
 
+      - name: Add Android Bluetooth permissions
+        run: |
+          python - <<'EOF'
+          path = "android/app/src/main/AndroidManifest.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              xml = f.read()
+
+          if "xmlns:tools=" not in xml:
+              xml = xml.replace(
+                  '<manifest xmlns:android="http://schemas.android.com/apk/res/android"',
+                  '<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"',
+                  1,
+              )
+
+          perms = (
+              '    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />\n'
+              '    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" tools:targetApi="s" />\n'
+              '    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />\n'
+              '    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />\n'
+              '    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />\n'
+              '    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />\n'
+          )
+
+          if "android.permission.BLUETOOTH_SCAN" not in xml:
+              xml = xml.replace("<application", perms + "    <application", 1)
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(xml)
+          EOF
+          cat android/app/src/main/AndroidManifest.xml
+
       - name: Build release APK
         run: flutter build apk --release
 
