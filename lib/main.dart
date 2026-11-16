@@ -53,9 +53,65 @@ class RootShell extends StatefulWidget {
 }
 
 class _RootShellState extends State<RootShell> {
-  // Pages inside the stack: 0 = HOME, 1 = SETTINGS, 2 = FAULTS
+  // Pages: 0 = HOME, 1 = SETTINGS, 2 = FAULTS
   int tabIndex = 0;
   bool showSettings = false;
+  late final BleLink _ble;
+
+  int _lastFaultCode = 0;
+  bool? _lastMainsPresent;
+  String _lastEngineState = 'OFF';
+
+  @override
+  void initState() {
+    super.initState();
+    _ble = BleLink(widget.controller.name);
+    _ble.addListener(_syncUnoFaults);
+  }
+
+  void _syncUnoFaults() {
+    if (!_ble.connected || !_ble.hasTelemetry) {
+      _lastFaultCode = 0;
+      _lastMainsPresent = null;
+      _lastEngineState = 'OFF';
+      return;
+    }
+
+    final id = widget.controller.id;
+
+    if (_ble.faultCode != _lastFaultCode) {
+      if (_ble.faultCode == 1) {
+        reportFault(id, kFaultTypes[0]); // CRANK FAIL
+      } else if (_ble.faultCode == 2) {
+        reportFault(id, kFaultTypes[3]); // DG TRIP
+      } else if (_ble.faultCode == 0 && _lastFaultCode != 0) {
+        acknowledgeAlarms(id);
+      }
+      _lastFaultCode = _ble.faultCode;
+    }
+
+    if (_ble.engineState == 'STOP_REST' && _lastEngineState != 'STOP_REST') {
+      reportFault(id, kFaultTypes[1]); // DG STOP FAIL
+    }
+    _lastEngineState = _ble.engineState;
+
+    if (_lastMainsPresent == true && !_ble.mainsPresent) {
+      reportFault(id, kFaultTypes[6]); // MAINS FAIL warning
+    } else if (_ble.mainsPresent) {
+      final store = faultStoreFor(id);
+      if (store.value.any((f) => f.type.name == 'MAINS FAIL')) {
+        store.value = store.value.where((f) => f.type.name != 'MAINS FAIL').toList();
+      }
+    }
+    _lastMainsPresent = _ble.mainsPresent;
+  }
+
+  @override
+  void dispose() {
+    _ble.removeListener(_syncUnoFaults);
+    _ble.dispose();
+    super.dispose();
+  }
 
   void _goTo(int page) {
     setState(() {
@@ -105,6 +161,7 @@ class _RootShellState extends State<RootShell> {
         children: [
           DashboardScreen(
             controller: c,
+            ble: _ble,
             onSecretUnlock: _openSettings,
             onOpenFaults: () => _goTo(2),
           ),
@@ -112,10 +169,12 @@ class _RootShellState extends State<RootShell> {
             controllerId: c.id,
             controllerName: c.name,
             isActive: tabIndex == 1,
+            ble: _ble,
           ),
           FaultsPage(
             controllerId: c.id,
             controllerName: c.name,
+            ble: _ble,
           ),
         ],
       ),
@@ -132,12 +191,14 @@ class _RootShellState extends State<RootShell> {
 
 class DashboardScreen extends StatefulWidget {
   final ControllerInfo controller;
+  final BleLink ble;
   final VoidCallback onSecretUnlock;
   final VoidCallback onOpenFaults;
 
   const DashboardScreen({
     super.key,
     required this.controller,
+    required this.ble,
     required this.onSecretUnlock,
     required this.onOpenFaults,
   });
@@ -147,40 +208,18 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  bool autoMode = true;
-  bool demoRunning = false;
-
-  // Real Bluetooth link (READ ONLY). It looks for a BLE device with the
-  // same name as this controller's saved name.
-  late final BleLink _ble;
-
-  // Demo values for the controller display card.
-  // Real values will come from the controller after ESP32 communication is set up.
-  String demoLoad = '--';
-  String demoVoltage = '-- V';
-
-  // Hidden technician access: tap the logo 5 times quickly.
   int _logoTaps = 0;
   DateTime? _lastLogoTap;
 
   static const orange = Color(0xFFFF9800);
   static const cyan = Color(0xFF10B8D0);
+  static const green = Color(0xFF22C55E);
   static const panel = Color(0xFF1B2D42);
   static const muted = Color(0xFF9FB0C2);
   static const red = Color(0xFFFF5964);
   static const amber = Color(0xFFFFC857);
 
-  @override
-  void initState() {
-    super.initState();
-    _ble = BleLink(widget.controller.name);
-  }
-
-  @override
-  void dispose() {
-    _ble.dispose();
-    super.dispose();
-  }
+  BleLink get _ble => widget.ble;
 
   void _showSnack(String text) {
     final messenger = ScaffoldMessenger.of(context);
@@ -193,10 +232,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         duration: const Duration(seconds: 2),
       ),
     );
-  }
-
-  void showDemoNotice(String action) {
-    _showSnack('${widget.controller.name} — $action — DEMO UI only. ESP32 connection is not active.');
   }
 
   void _onLogoTap() {
@@ -212,14 +247,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  Future<void> _confirmModeChange(bool newMode) async {
-    if (newMode == autoMode) return;
+  Future<void> _sendControlCommand(String cmd, String label) async {
+    if (!_ble.connected) {
+      _showSnack('Connect ESP32 Bluetooth first');
+      return;
+    }
+    final ok = await _ble.sendCommand(cmd);
+    if (!mounted) return;
+    _showSnack(ok ? '$label sent to ${widget.controller.name}' : 'Failed to send $label');
+  }
+
+  Future<void> _confirmModeChange(bool newAuto) async {
+    if (!_ble.connected) {
+      _showSnack('Connect ESP32 Bluetooth first');
+      return;
+    }
+    if (_ble.hasTelemetry && newAuto == _ble.isAutoMode) return;
+
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: panel,
         title: Text('Change mode? (${widget.controller.name})'),
-        content: Text('Switch to ${newMode ? 'AUTO' : 'MANUAL'} mode?'),
+        content: Text('Switch controller to ${newAuto ? 'AUTO' : 'MANUAL'} mode?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -233,364 +283,390 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
     );
+
     if (ok == true && mounted) {
-      setState(() => autoMode = newMode);
-      showDemoNotice(newMode ? 'AUTO mode selected' : 'MANUAL mode selected');
+      await _sendControlCommand(
+        newAuto ? 'MODE:AUTO' : 'MODE:MANUAL',
+        newAuto ? 'AUTO mode' : 'MANUAL mode',
+      );
+    }
+  }
+
+  String _engineLabel(BleLink ble) {
+    if (!ble.connected) return 'DISCONNECTED';
+    if (!ble.hasTelemetry) return 'WAITING DATA...';
+    switch (ble.engineState) {
+      case 'RUN':
+        return 'RUNNING';
+      case 'CRANK':
+        return 'CRANKING';
+      case 'REST':
+        return 'CRANK REST';
+      case 'CONFIRM':
+        return 'DG CHECK';
+      case 'STOP':
+      case 'STOP_REST':
+        return 'STOPPING';
+      default:
+        return 'STOPPED';
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<List<FaultEntry>>(
-      valueListenable: faultStoreFor(widget.controller.id),
-      builder: (context, faults, _) {
-        final alarmList = faults.where((f) => !f.type.warning).toList();
-        final warningList = faults.where((f) => f.type.warning).toList();
-        // The most important fault: alarms first, then warnings.
-        final FaultType? top = alarmList.isNotEmpty
-            ? alarmList.first.type
-            : (warningList.isNotEmpty ? warningList.first.type : null);
+    return ListenableBuilder(
+      listenable: _ble,
+      builder: (context, _) {
+        return ValueListenableBuilder<List<FaultEntry>>(
+          valueListenable: faultStoreFor(widget.controller.id),
+          builder: (context, faults, _) {
+            final alarmList = faults.where((f) => !f.type.warning).toList();
+            final warningList = faults.where((f) => f.type.warning).toList();
+            final FaultType? top = alarmList.isNotEmpty
+                ? alarmList.first.type
+                : (warningList.isNotEmpty ? warningList.first.type : null);
 
-        return SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
-            children: [
-              Row(
+            final bool isLive = _ble.connected;
+            final bool hasData = isLive && _ble.hasTelemetry;
+            final bool isRunning = hasData && _ble.isDgRunning;
+            final int totalFaults = alarmList.length;
+
+            return SafeArea(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
                 children: [
-                  IconButton(
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    icon: const Icon(Icons.arrow_back, color: muted),
-                    tooltip: 'Back',
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  GestureDetector(
-                    onTap: _onLogoTap,
-                    child: ClipOval(
-                      child: Image.asset(
-                        kLogoPath,
-                        width: 48,
-                        height: 48,
-                        fit: BoxFit.cover,
-                        cacheWidth: 160,
-                        errorBuilder: (context, error, stack) => Container(
-                          width: 48,
-                          height: 48,
-                          color: panel,
-                          child: const Icon(Icons.bolt, color: orange, size: 26),
+                  Row(
+                    children: [
+                      IconButton(
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        icon: const Icon(Icons.arrow_back, color: muted),
+                        tooltip: 'Back',
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      GestureDetector(
+                        onTap: _onLogoTap,
+                        child: ClipOval(
+                          child: Image.asset(
+                            kLogoPath,
+                            width: 48,
+                            height: 48,
+                            fit: BoxFit.cover,
+                            cacheWidth: 160,
+                            errorBuilder: (context, error, stack) => Container(
+                              width: 48,
+                              height: 48,
+                              color: panel,
+                              child: const Icon(Icons.bolt, color: orange, size: 26),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('ZYVOLT', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 2)),
+                            Text('DG CONTROL SYSTEM', style: TextStyle(fontSize: 10, color: muted, letterSpacing: 1.7)),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AboutPage())),
+                        icon: const Icon(Icons.info_outline, color: muted),
+                        tooltip: 'About',
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  const Expanded(
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          widget.controller.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: orange, fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 1.2),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: (isLive ? green : muted).withOpacity(.14),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: (isLive ? green : muted).withOpacity(.55)),
+                        ),
+                        child: Text(
+                          isLive ? 'LIVE BLE' : 'OFFLINE',
+                          style: TextStyle(
+                            color: isLive ? green : muted,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  if (top != null) _faultBanner(top, faults.length),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF1B2D42), Color(0xFF111E2D)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: (hasData && _ble.faultCode != 0 ? red : orange).withOpacity(.35),
+                      ),
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('ZYVOLT', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 2)),
-                        Text('DG CONTROL SYSTEM', style: TextStyle(fontSize: 10, color: muted, letterSpacing: 1.7)),
+                        const Text('GENERATOR STATUS', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            Container(
+                              width: 13,
+                              height: 13,
+                              decoration: BoxDecoration(
+                                color: !isLive
+                                    ? muted
+                                    : (hasData && _ble.faultCode != 0)
+                                        ? red
+                                        : isRunning
+                                            ? green
+                                            : orange,
+                                shape: BoxShape.circle,
+                                boxShadow: isRunning ? [BoxShadow(color: green.withOpacity(.55), blurRadius: 12)] : [],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _engineLabel(_ble),
+                                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                            const Icon(Icons.electric_bolt, color: orange, size: 28),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          hasData
+                              ? 'System: ${_ble.systemText}  •  Mode: ${_ble.mode}'
+                              : 'Connect ESP32 Bluetooth below to read live status and send commands.',
+                          style: const TextStyle(color: muted, fontSize: 12, height: 1.4),
+                        ),
                       ],
                     ),
                   ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AboutPage())),
-                    icon: const Icon(Icons.info_outline, color: muted),
-                    tooltip: 'About',
+                  const SizedBox(height: 16),
+                  _lcdCard(hasData),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _statusCard(
+                          'MAINS',
+                          hasData
+                              ? '${_ble.mainsVolt} V • ${_ble.mainsPresent ? "OK" : "FAIL"}'
+                              : 'NOT CONNECTED',
+                          Icons.power,
+                          hasData && _ble.mainsPresent ? green : orange,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _statusCard(
+                          'DG VOLTAGE',
+                          hasData
+                              ? '${_ble.dgVolt} V • ${_ble.dgPresent ? "ON" : "OFF"}'
+                              : '-- V',
+                          Icons.speed,
+                          cyan,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.controller.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: orange, fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 1.2),
-                    ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(child: _metricCard('FREQUENCY', '-- Hz', Icons.graphic_eq, cyan)),
+                      const SizedBox(width: 10),
+                      Expanded(child: _metricCard('BATTERY', '-- V', Icons.battery_charging_full, orange)),
+                    ],
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(child: _metricCard('RUNNING HOURS', '-- h', Icons.timer_outlined, cyan)),
+                      const SizedBox(width: 10),
+                      Expanded(child: _metricCard('FAULT COUNT', '$totalFaults', Icons.warning_amber_rounded, red)),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  const Text('CONTROL PANEL', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: HoldActionButton(
+                          label: 'START',
+                          icon: Icons.play_arrow_rounded,
+                          color: orange,
+                          onConfirmed: () {
+                            if (hasData && _ble.isAutoMode) {
+                              _showSnack('Switch to MANUAL mode to START manually');
+                              return;
+                            }
+                            _sendControlCommand('DG:START', 'START');
+                          },
+                          onShortPress: () => _showSnack('Hold the button for 1 second'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: HoldActionButton(
+                          label: 'STOP',
+                          icon: Icons.stop_rounded,
+                          color: red,
+                          onConfirmed: () {
+                            if (hasData && _ble.isAutoMode) {
+                              _showSnack('Switch to MANUAL mode to STOP manually');
+                              return;
+                            }
+                            _sendControlCommand('DG:STOP', 'STOP');
+                          },
+                          onShortPress: () => _showSnack('Hold the button for 1 second'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: orange.withOpacity(.12),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: orange.withOpacity(.5)),
-                    ),
-                    child: const Text('DEMO', style: TextStyle(color: orange, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              if (top != null) _faultBanner(top, faults.length),
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF1B2D42), Color(0xFF111E2D)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: orange.withOpacity(.30)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('GENERATOR STATUS', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 16),
-                    Row(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white.withOpacity(.06))),
+                    child: Row(
                       children: [
-                        Container(
-                          width: 13,
-                          height: 13,
-                          decoration: BoxDecoration(
-                            color: demoRunning ? orange : muted,
-                            shape: BoxShape.circle,
-                            boxShadow: demoRunning ? [BoxShadow(color: orange.withOpacity(.55), blurRadius: 12)] : [],
+                        const Icon(Icons.tune, color: cyan, size: 25),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('CONTROL MODE', style: TextStyle(fontSize: 11, color: muted, letterSpacing: 1.2)),
+                              SizedBox(height: 4),
+                              Text('AUTO / MANUAL', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            demoRunning ? 'RUNNING (DEMO)' : 'STOPPED (DEMO)',
-                            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                        SegmentedButton<bool>(
+                          segments: const [
+                            ButtonSegment(value: true, label: Text('AUTO')),
+                            ButtonSegment(value: false, label: Text('MANUAL')),
+                          ],
+                          selected: {hasData ? _ble.isAutoMode : true},
+                          showSelectedIcon: false,
+                          style: ButtonStyle(
+                            textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                            visualDensity: VisualDensity.compact,
                           ),
-                        ),
-                        const Icon(Icons.electric_bolt, color: orange, size: 28),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    const Text('Live status will appear after ESP32 communication is configured.', style: TextStyle(color: muted, fontSize: 12, height: 1.4)),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              _lcdCard(top, faults.length),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(child: _statusCard('MAINS', 'NOT CONNECTED', Icons.power, orange)),
-                  const SizedBox(width: 12),
-                  Expanded(child: _statusCard('DG VOLTAGE', '-- V', Icons.speed, cyan)),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(child: _metricCard('FREQUENCY', '-- Hz', Icons.graphic_eq, cyan)),
-                  const SizedBox(width: 10),
-                  Expanded(child: _metricCard('BATTERY', '-- V', Icons.battery_charging_full, orange)),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(child: _metricCard('RUNNING HOURS', '-- h', Icons.timer_outlined, cyan)),
-                  const SizedBox(width: 10),
-                  Expanded(child: _metricCard('FAULT COUNT', '${alarmList.length}', Icons.warning_amber_rounded, red)),
-                ],
-              ),
-              const SizedBox(height: 18),
-              const Text('CONTROL PANEL', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: HoldActionButton(
-                      label: 'START',
-                      icon: Icons.play_arrow_rounded,
-                      color: orange,
-                      onConfirmed: () {
-                        setState(() => demoRunning = true);
-                        showDemoNotice('START confirmed');
-                      },
-                      onShortPress: () => _showSnack('Hold the button for 1 second'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: HoldActionButton(
-                      label: 'STOP',
-                      icon: Icons.stop_rounded,
-                      color: red,
-                      onConfirmed: () {
-                        setState(() => demoRunning = false);
-                        showDemoNotice('STOP confirmed');
-                      },
-                      onShortPress: () => _showSnack('Hold the button for 1 second'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white.withOpacity(.06))),
-                child: Row(
-                  children: [
-                    const Icon(Icons.tune, color: cyan, size: 25),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('CONTROL MODE', style: TextStyle(fontSize: 11, color: muted, letterSpacing: 1.2)),
-                          SizedBox(height: 4),
-                          Text('AUTO / MANUAL', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                        ],
-                      ),
-                    ),
-                    SegmentedButton<bool>(
-                      segments: const [
-                        ButtonSegment(value: true, label: Text('AUTO')),
-                        ButtonSegment(value: false, label: Text('MANUAL')),
-                      ],
-                      selected: {autoMode},
-                      showSelectedIcon: false,
-                      style: ButtonStyle(
-                        textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onSelectionChanged: (selection) => _confirmModeChange(selection.first),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              _bluetoothCard(),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(15),
-                decoration: BoxDecoration(
-                  color: panel,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: Colors.white.withOpacity(.06)),
-                ),
-                child: const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.history, color: orange),
-                        SizedBox(width: 9),
-                        Text('FAULT HISTORY', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
-                      ],
-                    ),
-                    SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Icon(Icons.info_outline, color: muted, size: 18),
-                        SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Open the FAULTS tab to see the fault list. Real fault history will require ESP32/UNO event messages and stored timestamps.',
-                            style: TextStyle(color: muted, fontSize: 11, height: 1.4),
-                          ),
+                          onSelectionChanged: (selection) => _confirmModeChange(selection.first),
                         ),
                       ],
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 16),
+                  _bluetoothCard(),
+                  const SizedBox(height: 18),
+                  const Center(child: Text('ZYVOLT ELECTRICAL  •  VERSION 1.0.0', style: TextStyle(color: Color(0xFF6F8296), fontSize: 9, letterSpacing: 1))),
+                ],
               ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(15),
-                decoration: BoxDecoration(
-                  color: red.withOpacity(.08),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: red.withOpacity(.35)),
-                ),
-                child: const Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(Icons.warning_amber_rounded, color: red),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'SAFETY NOTICE\nThis is a visual demo. Buttons do not control real equipment. Voltage, frequency, battery and running-hours are placeholders. Do not connect to a live DG until BLE protocol, interlocks, fail-safe behavior and field testing are verified.',
-                        style: TextStyle(color: Color(0xFFFFB5BA), fontSize: 11, height: 1.45),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-              const Center(child: Text('ZYVOLT ELECTRICAL  •  VERSION 1.0.0', style: TextStyle(color: Color(0xFF6F8296), fontSize: 9, letterSpacing: 1))),
-            ],
-          ),
+            );
+          },
         );
       },
     );
   }
 
   Widget _bluetoothCard() {
-    return ListenableBuilder(
-      listenable: _ble,
-      builder: (context, _) {
-        final bool on = _ble.connected;
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: panel,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white.withOpacity(.06)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final bool on = _ble.connected;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withOpacity(.06)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Icon(on ? Icons.bluetooth_connected : Icons.bluetooth_disabled,
-                      color: on ? cyan : muted, size: 27),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('ESP32 BLUETOOTH', style: TextStyle(fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 4),
-                        Text(_ble.status, style: const TextStyle(color: muted, fontSize: 12, height: 1.3)),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
-                    onPressed: _ble.busy ? null : (on ? _ble.disconnect : _ble.connect),
-                    style: OutlinedButton.styleFrom(foregroundColor: cyan, side: const BorderSide(color: cyan)),
-                    child: Text(_ble.busy ? 'WAIT...' : (on ? 'DISCONNECT' : 'CONNECT')),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Looking for a controller named "${widget.controller.name}". Read only test.',
-                style: const TextStyle(color: muted, fontSize: 10, height: 1.4),
-              ),
-              if (on || _ble.updates > 0) ...[
-                const SizedBox(height: 12),
-                const Text('LAST LINE RECEIVED', style: TextStyle(color: muted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 6),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0F1B29),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    _ble.lastLine,
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 14, color: cyan, fontWeight: FontWeight.w700),
-                  ),
+              Icon(on ? Icons.bluetooth_connected : Icons.bluetooth_disabled,
+                  color: on ? cyan : muted, size: 27),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('ESP32 BLUETOOTH', style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 4),
+                    Text(_ble.status, style: const TextStyle(color: muted, fontSize: 12, height: 1.3)),
+                  ],
                 ),
-                const SizedBox(height: 6),
-                Text('Updates received: ${_ble.updates}', style: const TextStyle(color: muted, fontSize: 10)),
-              ],
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: _ble.busy ? null : (on ? _ble.disconnect : _ble.connect),
+                style: OutlinedButton.styleFrom(foregroundColor: cyan, side: const BorderSide(color: cyan)),
+                child: Text(_ble.busy ? 'WAIT...' : (on ? 'DISCONNECT' : 'CONNECT')),
+              ),
             ],
           ),
-        );
-      },
+          const SizedBox(height: 10),
+          Text(
+            'Scanning for BLE device named "${widget.controller.name}".',
+            style: const TextStyle(color: muted, fontSize: 10, height: 1.4),
+          ),
+          if (on || _ble.updates > 0) ...[
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('LAST PACKET RECEIVED', style: TextStyle(color: muted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
+                if (on)
+                  TextButton(
+                    onPressed: () => _sendControlCommand('SYS:STATUS', 'Status Refresh'),
+                    child: const Text('REFRESH', style: TextStyle(fontSize: 11, color: cyan)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0F1B29),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                _ble.lastLine,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: cyan, fontWeight: FontWeight.w700),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text('Updates received: ${_ble.updates}', style: const TextStyle(color: muted, fontSize: 10)),
+          ],
+        ],
+      ),
     );
   }
 
@@ -629,11 +705,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _lcdCard(FaultType? top, int totalFaults) {
-    final bool hasFault = top != null;
-    final Color systemColor = !hasFault ? cyan : (top.warning ? amber : red);
-    final String extra = totalFaults > 1 ? ' (+${totalFaults - 1})' : '';
-    final String systemText = hasFault ? '${top.name}$extra' : 'HEALTHY';
+  Widget _lcdCard(bool hasData) {
+    final bool hasFault = hasData && _ble.faultCode != 0;
+    final Color systemColor = !hasData ? muted : (hasFault ? red : cyan);
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -652,13 +726,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          _lcdRow('MODE', autoMode ? 'AUTO' : 'MANUAL', Colors.white),
-          _lcdRow('LOAD', demoLoad, Colors.white),
-          _lcdRow('VOLTAGE', demoVoltage, Colors.white),
-          _lcdRow('SYSTEM', systemText, systemColor),
-          const SizedBox(height: 6),
-          const Text('Demo values. Live values will appear after ESP32 communication is configured.',
-              style: TextStyle(color: muted, fontSize: 10, height: 1.4)),
+          _lcdRow('MODE', hasData ? _ble.mode : '--', Colors.white),
+          _lcdRow('LOAD', hasData ? _ble.loadSource : '--', Colors.white),
+          _lcdRow('VOLTAGE', hasData ? '${_ble.activeVolt} V' : '-- V', Colors.white),
+          _lcdRow('SYSTEM', hasData ? _ble.systemText : 'OFFLINE', systemColor),
         ],
       ),
     );
@@ -722,8 +793,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 }
 
-/// A button that only fires after being held for 1 second.
-/// This prevents accidental START/STOP presses.
 class HoldActionButton extends StatefulWidget {
   final String label;
   final IconData icon;
