@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'ble_link.dart';
 import 'controllers.dart';
 
 class FaultType {
@@ -66,8 +67,6 @@ String _two(int n) => n.toString().padLeft(2, '0');
 String formatTime(DateTime d) =>
     '${_two(d.day)}-${_two(d.month)}-${d.year} ${_two(d.hour)}:${_two(d.minute)}:${_two(d.second)}';
 
-/// Every controller has its own list of ACTIVE faults.
-/// HOME and FAULTS of the same controller read the same list.
 final Map<String, ValueNotifier<List<FaultEntry>>> _faultStores = {};
 
 ValueNotifier<List<FaultEntry>> faultStoreFor(String controllerId) {
@@ -77,7 +76,6 @@ ValueNotifier<List<FaultEntry>> faultStoreFor(String controllerId) {
   );
 }
 
-/// Every controller also has its own saved HISTORY (kept on this phone).
 final Map<String, ValueNotifier<List<HistoryItem>>> _historyStores = {};
 
 ValueNotifier<List<HistoryItem>> historyStoreFor(String controllerId) {
@@ -104,9 +102,7 @@ Future<void> _loadHistory(String controllerId) async {
     historyStoreFor(controllerId).value = decoded
         .map((e) => HistoryItem.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
-  } catch (_) {
-    // If loading fails, the history starts empty.
-  }
+  } catch (_) {}
 }
 
 Future<void> _saveHistory(String controllerId) async {
@@ -118,17 +114,16 @@ Future<void> _saveHistory(String controllerId) async {
     } else {
       await prefs.setString(_historyKey(controllerId), jsonEncode(items.map((h) => h.toJson()).toList()));
     }
-  } catch (_) {
-    // If saving fails, the history still works until the app is closed.
-  }
+  } catch (_) {}
 }
 
-/// Call this when a fault happens. (Now used by SAMPLE; later by the ESP32 messages.)
 Future<void> reportFault(String controllerId, FaultType type) async {
   await ensureHistoryLoaded(controllerId);
   final now = DateTime.now();
   final store = faultStoreFor(controllerId);
-  store.value = [FaultEntry(type, now), ...store.value];
+  if (!store.value.any((f) => f.type.name == type.name)) {
+    store.value = [FaultEntry(type, now), ...store.value];
+  }
 
   final hist = historyStoreFor(controllerId);
   var list = [HistoryItem(type.name, type.warning, now), ...hist.value];
@@ -167,11 +162,13 @@ Future<void> clearHistory(String controllerId) async {
 class FaultsPage extends StatefulWidget {
   final String controllerId;
   final String controllerName;
+  final BleLink? ble;
 
   const FaultsPage({
     super.key,
     required this.controllerId,
     required this.controllerName,
+    this.ble,
   });
 
   @override
@@ -186,8 +183,6 @@ class _FaultsPageState extends State<FaultsPage> {
   static const red = Color(0xFFFF5964);
   static const amber = Color(0xFFFFC857);
 
-  int nextSample = 0;
-
   ValueNotifier<List<FaultEntry>> get store => faultStoreFor(widget.controllerId);
   ValueNotifier<List<HistoryItem>> get history => historyStoreFor(widget.controllerId);
 
@@ -197,18 +192,17 @@ class _FaultsPageState extends State<FaultsPage> {
     ensureHistoryLoaded(widget.controllerId);
   }
 
-  void addSample() {
-    final type = kFaultTypes[nextSample % kFaultTypes.length];
-    nextSample++;
-    reportFault(widget.controllerId, type);
-  }
-
-  void clearActive() {
-    store.value = <FaultEntry>[];
-  }
-
   Future<void> _acknowledge() async {
     await acknowledgeAlarms(widget.controllerId);
+    if (widget.ble != null && widget.ble!.connected) {
+      final ok = await widget.ble!.sendCommand('FAULT:CLEAR');
+      if (mounted) {
+        _snack(ok
+            ? 'Alarms acknowledged & cleared on UNO controller'
+            : 'Cleared on phone (ESP32 command failed)');
+      }
+      return;
+    }
     if (mounted) _snack('Alarms acknowledged on this phone');
   }
 
@@ -235,6 +229,7 @@ class _FaultsPageState extends State<FaultsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final bool bleOn = widget.ble?.connected ?? false;
     return AnimatedBuilder(
       animation: Listenable.merge([store, history]),
       builder: (context, _) {
@@ -255,9 +250,11 @@ class _FaultsPageState extends State<FaultsPage> {
                 style: const TextStyle(color: orange, fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 1.2),
               ),
               const SizedBox(height: 6),
-              const Text(
-                'DEMO only. Real faults will come from the controller after ESP32 communication is set up. Acknowledge clears the alarm on this phone only.',
-                style: TextStyle(color: muted, fontSize: 11, height: 1.4),
+              Text(
+                bleOn
+                    ? 'Live BLE active: faults from ESP32 / UNO are logged automatically.'
+                    : 'ESP32 offline: connect Bluetooth on HOME to receive live controller faults.',
+                style: TextStyle(color: bleOn ? cyan : muted, fontSize: 11, height: 1.4),
               ),
               const SizedBox(height: 18),
               Row(
@@ -268,33 +265,11 @@ class _FaultsPageState extends State<FaultsPage> {
                 ],
               ),
               const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: addSample,
-                      icon: const Icon(Icons.add),
-                      label: const Text('SAMPLE'),
-                      style: OutlinedButton.styleFrom(foregroundColor: cyan, side: const BorderSide(color: cyan)),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: faults.isEmpty ? null : clearActive,
-                      icon: const Icon(Icons.delete_outline),
-                      label: const Text('CLEAR ACTIVE'),
-                      style: OutlinedButton.styleFrom(foregroundColor: orange, side: const BorderSide(color: orange)),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
               _HoldFillButton(
                 label: 'ACKNOWLEDGE ALARMS',
                 icon: Icons.check_circle_outline,
                 color: red,
-                enabled: alarmList.isNotEmpty,
+                enabled: alarmList.isNotEmpty || (bleOn && (widget.ble?.faultCode ?? 0) != 0),
                 onConfirmed: _acknowledge,
                 onShortPress: () => _snack('Hold the button for 1 second'),
               ),
@@ -312,7 +287,7 @@ class _FaultsPageState extends State<FaultsPage> {
                       Icon(Icons.check_circle_outline, color: cyan),
                       SizedBox(width: 10),
                       Expanded(
-                        child: Text('No faults recorded.', style: TextStyle(color: muted, fontSize: 13)),
+                        child: Text('No active faults.', style: TextStyle(color: muted, fontSize: 13)),
                       ),
                     ],
                   ),
@@ -446,7 +421,6 @@ class _FaultsPageState extends State<FaultsPage> {
   }
 }
 
-/// A full-width button that only fires after being held for 1 second.
 class _HoldFillButton extends StatefulWidget {
   final String label;
   final IconData icon;
