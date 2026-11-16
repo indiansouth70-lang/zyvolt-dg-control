@@ -1,74 +1,61 @@
-workflows:
-  android-release:
-    name: ZYVOLT DG CONTROL APK
-    max_build_duration: 30
-    instance_type: mac_mini_m2
-    environment:
-      android_signing:
-        - zyvolt_keystore
-      flutter: stable
-    scripts:
+name: Build ZYVOLT APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
       - name: Generate Android project files
-        script: |
-          flutter create --platforms=android --org com.zyvolt --project-name zyvolt_dg_control .
+        run: flutter create --platforms=android --org com.zyvolt --project-name zyvolt_dg_control .
+
       - name: Get Flutter packages
-        script: |
-          flutter pub get
+        run: flutter pub get
+
       - name: Prepare round icons
-        script: |
-          python3 -m venv .venv
-          . .venv/bin/activate
-          pip install pillow
-          python make_icons.py
+        run: |
+          if [ -f make_icons.py ]; then
+            python3 -m venv .venv
+            . .venv/bin/activate
+            pip install pillow
+            python make_icons.py
+          fi
+
       - name: Generate launcher icons
-        script: |
-          dart run flutter_launcher_icons
+        run: dart run flutter_launcher_icons
+
       - name: Generate native splash
-        script: |
-          dart run flutter_native_splash:create
+        run: dart run flutter_native_splash:create
+
       - name: Set app name
-        script: |
-          sed -i '' 's/android:label="[^"]*"/android:label="ZYVOLT DG CONTROL"/' android/app/src/main/AndroidManifest.xml
+        run: |
+          sed -i 's/android:label="[^"]*"/android:label="ZYVOLT DG CONTROL"/' android/app/src/main/AndroidManifest.xml
           grep android:label android/app/src/main/AndroidManifest.xml
-      - name: Add release signing
-        script: |
-          mkdir -p $HOME/.gradle/init.d
-          cat > $HOME/.gradle/init.d/zyvolt_signing.gradle <<'EOF'
-          allprojects {
-            afterEvaluate { p ->
-              if (p.plugins.hasPlugin('com.android.application')) {
-                p.android {
-                  signingConfigs {
-                    zyvoltRelease {
-                      storeFile p.file(System.getenv('CM_KEYSTORE_PATH'))
-                      storePassword System.getenv('CM_KEYSTORE_PASSWORD')
-                      keyAlias System.getenv('CM_KEY_ALIAS')
-                      keyPassword System.getenv('CM_KEY_PASSWORD')
-                    }
-                  }
-                  buildTypes {
-                    release {
-                      signingConfig signingConfigs.zyvoltRelease
-                    }
-                  }
-                }
-              }
-            }
-          }
-          EOF
+
       - name: Build release APK
-        script: |
-          flutter build apk --release
-      - name: Show APK signer
-        script: |
-          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          echo "SDK folder: $SDK"
-          APKSIGNER=$(find "$SDK/build-tools" -name apksigner -type f | sort | tail -1)
-          echo "apksigner: $APKSIGNER"
-          "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk || true
-    artifacts:
-      - build/app/outputs/flutter-apk/app-release.apk
-    publishing:
-      email:
-        recipients:
-          - indiansouth70-lang@gmail.com
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zyvolt-dg-control-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
