@@ -19,19 +19,42 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android files if needed
-        run: flutter create --platforms=android .
+      - name: Generate Android project files
+        run: flutter create --platforms=android --org com.zyvolt --project-name zyvolt_dg_control .
 
-      - name: Get packages
+      - name: Get Flutter packages
         run: flutter pub get
 
-      - name: Build Release APK
+      - name: Prepare round icons
+        run: |
+          if [ -f make_icons.py ]; then
+            pip install pillow
+            python make_icons.py
+          fi
+
+      - name: Generate launcher icons
+        run: dart run flutter_launcher_icons
+
+      - name: Generate native splash
+        run: dart run flutter_native_splash:create
+
+      - name: Set app name
+        run: |
+          sed -i 's/android:label="[^"]*"/android:label="ZYVOLT DG CONTROL"/' android/app/src/main/AndroidManifest.xml
+          grep android:label android/app/src/main/AndroidManifest.xml
+
+      - name: Build release APK
         run: flutter build apk --release
 
       - name: Upload APK
