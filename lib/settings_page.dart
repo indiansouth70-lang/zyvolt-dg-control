@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'ble_link.dart';
 import 'controllers.dart';
 
 class SettingItem {
@@ -21,12 +22,14 @@ class SettingsPage extends StatefulWidget {
   final String controllerId;
   final String controllerName;
   final bool isActive;
+  final BleLink? ble;
 
   const SettingsPage({
     super.key,
     required this.controllerId,
     required this.controllerName,
     this.isActive = true,
+    this.ble,
   });
 
   @override
@@ -47,24 +50,24 @@ class _SettingsPageState extends State<SettingsPage> {
   final TextEditingController pwController = TextEditingController();
 
   final List<SettingItem> autoItems = [
-    SettingItem('DG START DELAY', 'sec', 1, 60, 1, 5),
-    SettingItem('CRANK ON TIME', 'sec', 1, 60, 1, 5),
-    SettingItem('CRANK OFF TIME', 'sec', 1, 60, 1, 5),
-    SettingItem('CRANK ATTEMPT', 'times', 1, 15, 1, 3),
-    SettingItem('DG LOAD DELAY', 'sec', 1, 60, 1, 5),
-    SettingItem('DG TO MAINS LOAD DELAY', 'sec', 1, 60, 1, 5),
+    SettingItem('DG START DELAY', 'sec', 0, 30, 1, 3),
+    SettingItem('CRANK ON TIME', 'sec', 1, 10, 1, 3),
+    SettingItem('CRANK OFF TIME', 'sec', 1, 10, 1, 3),
+    SettingItem('CRANK ATTEMPT', 'times', 1, 10, 1, 5),
+    SettingItem('DG LOAD DELAY', 'sec', 1, 20, 1, 5),
+    SettingItem('DG TO MAINS LOAD DELAY', 'sec', 1, 20, 1, 3),
     SettingItem('DG STOP DELAY', 'sec', 1, 60, 1, 10),
-    SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 3),
+    SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 10),
   ];
 
   final List<SettingItem> manualItems = [
-    SettingItem('DG START DELAY', 'sec', 1, 60, 1, 5),
-    SettingItem('CRANK ON TIME', 'sec', 1, 60, 1, 5),
-    SettingItem('CRANK OFF TIME', 'sec', 1, 60, 1, 5),
-    SettingItem('CRANK ATTEMPT', 'times', 1, 15, 1, 3),
-    SettingItem('DG LOAD DELAY', 'sec', 1, 60, 1, 5),
+    SettingItem('DG START DELAY', 'sec', 0, 30, 1, 3),
+    SettingItem('CRANK ON TIME', 'sec', 1, 10, 1, 3),
+    SettingItem('CRANK OFF TIME', 'sec', 1, 10, 1, 3),
+    SettingItem('CRANK ATTEMPT', 'times', 1, 10, 1, 5),
+    SettingItem('DG LOAD DELAY', 'sec', 1, 20, 1, 5),
     SettingItem('DG STOP DELAY', 'sec', 1, 60, 1, 10),
-    SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 3),
+    SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 10),
   ];
 
   String get _prefix => settingsKeyPrefix(widget.controllerId);
@@ -92,8 +95,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  // Loads the values saved on the phone. If nothing is saved for an item,
-  // the item goes back to its default value. Unsaved changes are discarded.
   Future<void> _loadSaved() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -112,9 +113,7 @@ class _SettingsPageState extends State<SettingsPage> {
               : v.clamp(manualItems[i].min, manualItems[i].max);
         }
       });
-    } catch (_) {
-      // If loading fails, the current values stay.
-    }
+    } catch (_) {}
   }
 
   Future<void> _saveAll() async {
@@ -129,6 +128,17 @@ class _SettingsPageState extends State<SettingsPage> {
       for (int i = 0; i < manualItems.length; i++) {
         await prefs.setInt('${_prefix}manual_$i', manualItems[i].value);
       }
+
+      if (widget.ble != null && widget.ble!.connected) {
+        final autoPayload = autoItems.map((e) => e.value).join(',');
+        final manPayload = manualItems.map((e) => e.value).join(',');
+        final ok1 = await widget.ble!.sendCommand('SET:AUTO:$autoPayload');
+        await Future.delayed(const Duration(milliseconds: 120));
+        final ok2 = await widget.ble!.sendCommand('SET:MAN:$manPayload');
+        message = (ok1 && ok2)
+            ? 'Saved & synced to UNO EEPROM'
+            : 'Saved on phone (ESP32 sync failed)';
+      }
     } catch (_) {
       message = 'Save failed';
     }
@@ -140,8 +150,6 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void didUpdateWidget(covariant SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Auto lock: when the user leaves the SETTINGS tab, lock again
-    // and drop any changes that were not saved.
     if (oldWidget.isActive && !widget.isActive) {
       unlocked = false;
       pwError = null;
@@ -181,6 +189,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final bool bleOn = widget.ble?.connected ?? false;
     return SafeArea(
       child: ListView(
         padding: const EdgeInsets.fromLTRB(18, 14, 18, 110),
@@ -192,8 +201,12 @@ class _SettingsPageState extends State<SettingsPage> {
             style: const TextStyle(color: orange, fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 1.2),
           ),
           const SizedBox(height: 6),
-          const Text('Values are saved on this phone only. They are not sent to the controller yet.',
-              style: TextStyle(color: muted, fontSize: 11, height: 1.4)),
+          Text(
+            bleOn
+                ? 'ESP32 Connected: SAVE updates phone & UNO EEPROM.'
+                : 'ESP32 Offline: SAVE stores on phone only.',
+            style: TextStyle(color: bleOn ? cyan : muted, fontSize: 11, height: 1.4),
+          ),
           const SizedBox(height: 18),
           if (!unlocked) _passwordCard() else ..._settingsBody(),
         ],
