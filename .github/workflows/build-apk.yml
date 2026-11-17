@@ -85,8 +85,75 @@ jobs:
           EOF
           cat android/app/src/main/AndroidManifest.xml
 
+      - name: Setup release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS_SECRET: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD_SECRET: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "ERROR: KEYSTORE_BASE64 secret is empty!"
+            exit 1
+          fi
+          KS_PATH="${{ runner.temp }}/zyvolt.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$KS_PATH"
+
+          ALIAS="$KEY_ALIAS_SECRET"
+          if [ -z "$ALIAS" ]; then
+            ALIAS=$(keytool -list -v -keystore "$KS_PATH" -storepass "$KEYSTORE_PASSWORD" | awk -F': ' '/^Alias name:/{print $2; exit}')
+          fi
+          if [ -z "$ALIAS" ]; then
+            echo "ERROR: Could not detect KEY_ALIAS. Check KEYSTORE_PASSWORD."
+            exit 1
+          fi
+
+          KPASS="$KEY_PASSWORD_SECRET"
+          if [ -z "$KPASS" ]; then
+            KPASS="$KEYSTORE_PASSWORD"
+          fi
+
+          echo "KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+          echo "::add-mask::$KPASS"
+          echo "KEY_PASSWORD=$KPASS" >> "$GITHUB_ENV"
+
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/zyvolt_signing.gradle" <<'EOF'
+          allprojects {
+            afterEvaluate { p ->
+              if (p.plugins.hasPlugin('com.android.application')) {
+                p.android {
+                  signingConfigs {
+                    zyvoltRelease {
+                      storeFile p.file(System.getenv('KEYSTORE_PATH'))
+                      storePassword System.getenv('KEYSTORE_PASSWORD')
+                      keyAlias System.getenv('KEY_ALIAS')
+                      keyPassword System.getenv('KEY_PASSWORD')
+                    }
+                  }
+                  buildTypes {
+                    release {
+                      signingConfig signingConfigs.zyvoltRelease
+                    }
+                  }
+                }
+              }
+            }
+          }
+          EOF
+
       - name: Build release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: flutter build apk --release
+
+      - name: Verify APK signer
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          APKSIGNER=$(find "$SDK/build-tools" -name apksigner -type f | sort | tail -1)
+          "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk
+          rm -f "${{ runner.temp }}/zyvolt.keystore" "$HOME/.gradle/init.d/zyvolt_signing.gradle"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
