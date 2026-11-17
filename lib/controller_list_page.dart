@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'about_page.dart';
 import 'controllers.dart';
@@ -68,7 +69,7 @@ class _ControllerListPageState extends State<ControllerListPage> {
     );
     if (result == null) return;
     await addController(result[0], result[1]);
-    if (mounted) _snack('Controller added');
+    if (mounted) _snack('Controller added with PIN security');
   }
 
   Future<void> _rename(ControllerInfo c) async {
@@ -84,6 +85,32 @@ class _ControllerListPageState extends State<ControllerListPage> {
     );
     if (result == null) return;
     await renameController(c.id, result[0]);
+  }
+
+  Future<void> _resetPin(ControllerInfo c) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: panel,
+        title: const Text('Reset PIN?'),
+        content: Text('Reset "${c.name}" settings PIN back to default ($kDefaultControllerPin)?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('CANCEL'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: orange, foregroundColor: Colors.black),
+            child: const Text('RESET'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await resetControllerPin(c.id);
+      if (mounted) _snack('PIN reset to $kDefaultControllerPin');
+    }
   }
 
   Future<void> _delete(ControllerInfo c) async {
@@ -132,6 +159,14 @@ class _ControllerListPageState extends State<ControllerListPage> {
               onTap: () {
                 Navigator.pop(ctx);
                 _rename(c);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.lock_reset, color: orange),
+              title: const Text('RESET PIN'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _resetPin(c);
               },
             ),
             ListTile(
@@ -204,10 +239,10 @@ class _ControllerListPageState extends State<ControllerListPage> {
                         return ListView(
                           padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
                           children: [
-                            for (final c in controllers) _card(c),
-                            const SizedBox(height: 4),
+                            for (int i = 0; i < controllers.length; i++) _animatedCard(controllers[i], i),
+                            const SizedBox(height: 6),
                             const Center(
-                              child: Text('Tap to open. Hold a card to rename or delete.',
+                              child: Text('Tap to open. Hold a card for options.',
                                   style: TextStyle(color: muted, fontSize: 10)),
                             ),
                           ],
@@ -250,13 +285,32 @@ class _ControllerListPageState extends State<ControllerListPage> {
             const Text('No controllers yet', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             const SizedBox(height: 6),
             const Text(
-              'Tap ADD CONTROLLER and give it a name. You can add the pairing code printed on the controller box.',
+              'Tap ADD CONTROLLER and enter the controller name and security PIN.',
               textAlign: TextAlign.center,
               style: TextStyle(color: muted, fontSize: 12, height: 1.4),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _animatedCard(ControllerInfo c, int index) {
+    return TweenAnimationBuilder<double>(
+      key: ValueKey(c.id),
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: Duration(milliseconds: 260 + (index * 55).clamp(0, 300)),
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) {
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, 14 * (1 - t)),
+            child: child,
+          ),
+        );
+      },
+      child: _card(c),
     );
   }
 
@@ -296,9 +350,9 @@ class _ControllerListPageState extends State<ControllerListPage> {
                       const SizedBox(height: 4),
                       const Row(
                         children: [
-                          Icon(Icons.bluetooth_disabled, color: muted, size: 14),
-                          SizedBox(width: 6),
-                          Text('Not connected', style: TextStyle(color: muted, fontSize: 12)),
+                          Icon(Icons.lock_outline, color: cyan, size: 13),
+                          SizedBox(width: 5),
+                          Text('Tap to open', style: TextStyle(color: muted, fontSize: 12)),
                         ],
                       ),
                     ],
@@ -336,7 +390,9 @@ class _NameCodeDialog extends StatefulWidget {
 class _NameCodeDialogState extends State<_NameCodeDialog> {
   late final TextEditingController _name;
   final TextEditingController _code = TextEditingController();
-  String? _error;
+  String? _nameError;
+  String? _codeError;
+  bool _hidePin = true;
 
   @override
   void initState() {
@@ -354,14 +410,23 @@ class _NameCodeDialogState extends State<_NameCodeDialog> {
   void _confirm() {
     final name = _name.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = 'Enter a name');
+      setState(() => _nameError = 'Enter a controller name');
       return;
     }
     if (widget.existingNames.contains(name.toLowerCase())) {
-      setState(() => _error = 'This name is already used');
+      setState(() => _nameError = 'This name is already used');
       return;
     }
-    Navigator.pop(context, [name, _code.text.trim()]);
+    if (widget.askCode) {
+      final code = _code.text.trim();
+      if (code.length < 4) {
+        setState(() => _codeError = 'Enter at least 4-digit security PIN');
+        return;
+      }
+      Navigator.pop(context, [name, code]);
+      return;
+    }
+    Navigator.pop(context, [name, '']);
   }
 
   @override
@@ -376,26 +441,39 @@ class _NameCodeDialogState extends State<_NameCodeDialog> {
             TextField(
               controller: _name,
               maxLength: 30,
-              textCapitalization: TextCapitalization.words,
               autofocus: true,
               decoration: InputDecoration(
                 labelText: 'Controller name',
-                hintText: 'e.g. Site A',
-                errorText: _error,
+                hintText: 'e.g. ZYVOLT-DG-01',
+                errorText: _nameError,
               ),
               onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
+                if (_nameError != null) setState(() => _nameError = null);
               },
             ),
-            if (widget.askCode)
+            if (widget.askCode) ...[
+              const SizedBox(height: 6),
               TextField(
                 controller: _code,
-                maxLength: 20,
-                decoration: const InputDecoration(
-                  labelText: 'Pairing code (optional)',
-                  helperText: 'Printed on the controller box',
+                maxLength: 8,
+                obscureText: _hidePin,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  labelText: 'Controller Security PIN',
+                  hintText: 'e.g. 9800',
+                  helperText: 'Same PIN will unlock Settings',
+                  errorText: _codeError,
+                  suffixIcon: IconButton(
+                    onPressed: () => setState(() => _hidePin = !_hidePin),
+                    icon: Icon(_hidePin ? Icons.visibility_off : Icons.visibility),
+                  ),
                 ),
+                onChanged: (_) {
+                  if (_codeError != null) setState(() => _codeError = null);
+                },
               ),
+            ],
           ],
         ),
       ),
