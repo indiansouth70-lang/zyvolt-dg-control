@@ -14,7 +14,19 @@ const String kLogoPath = 'file_000000003ec48208af56d581a069948c.png';
 
 void openControllerPage(BuildContext context, ControllerInfo controller) {
   Navigator.of(context).push(
-    MaterialPageRoute(builder: (_) => RootShell(controller: controller)),
+    PageRouteBuilder(
+      pageBuilder: (_, __, ___) => RootShell(controller: controller),
+      transitionsBuilder: (_, anim, __, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(begin: const Offset(0.04, 0), end: Offset.zero).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    ),
   );
 }
 
@@ -249,17 +261,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _sendControlCommand(String cmd, String label) async {
     if (!_ble.connected) {
-      _showSnack('Connect ESP32 Bluetooth first');
+      _showSnack('Connect controller first');
       return;
     }
     final ok = await _ble.sendCommand(cmd);
     if (!mounted) return;
-    _showSnack(ok ? '$label sent to ${widget.controller.name}' : 'Failed to send $label');
+    _showSnack(ok ? '$label command sent' : 'Failed to send $label');
   }
 
   Future<void> _confirmModeChange(bool newAuto) async {
     if (!_ble.connected) {
-      _showSnack('Connect ESP32 Bluetooth first');
+      _showSnack('Connect controller first');
       return;
     }
     if (_ble.hasTelemetry && newAuto == _ble.isAutoMode) return;
@@ -293,8 +305,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   String _engineLabel(BleLink ble) {
-    if (!ble.connected) return 'DISCONNECTED';
-    if (!ble.hasTelemetry) return 'WAITING DATA...';
+    if (!ble.connected) return 'OFFLINE';
+    if (!ble.hasTelemetry) return 'SYNCING...';
     switch (ble.engineState) {
       case 'RUN':
         return 'RUNNING';
@@ -329,7 +341,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
             final bool isLive = _ble.connected;
             final bool hasData = isLive && _ble.hasTelemetry;
             final bool isRunning = hasData && _ble.isDgRunning;
+            final bool isCranking = hasData && _ble.engineState == 'CRANK';
+            final bool hasFault = hasData && _ble.faultCode != 0;
             final int totalFaults = alarmList.length;
+
+            final Color stateColor = !isLive
+                ? muted
+                : hasFault
+                    ? red
+                    : isCranking
+                        ? amber
+                        : isRunning
+                            ? green
+                            : orange;
 
             return SafeArea(
               child: ListView(
@@ -390,29 +414,47 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 300),
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                         decoration: BoxDecoration(
                           color: (isLive ? green : muted).withOpacity(.14),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(color: (isLive ? green : muted).withOpacity(.55)),
                         ),
-                        child: Text(
-                          isLive ? 'LIVE BLE' : 'OFFLINE',
-                          style: TextStyle(
-                            color: isLive ? green : muted,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _PulseDot(color: isLive ? green : muted, pulse: isLive, size: 7),
+                            const SizedBox(width: 6),
+                            Text(
+                              isLive ? 'ONLINE' : 'OFFLINE',
+                              style: TextStyle(
+                                color: isLive ? green : muted,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 1,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  if (top != null) _faultBanner(top, faults.length),
-                  const SizedBox(height: 8),
-                  Container(
+                  const SizedBox(height: 12),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                    child: top != null
+                        ? Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: _faultBanner(top, faults.length),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 350),
+                    curve: Curves.easeOut,
                     padding: const EdgeInsets.all(18),
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
@@ -421,74 +463,80 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         end: Alignment.bottomRight,
                       ),
                       borderRadius: BorderRadius.circular(22),
-                      border: Border.all(
-                        color: (hasData && _ble.faultCode != 0 ? red : orange).withOpacity(.35),
-                      ),
+                      border: Border.all(color: stateColor.withOpacity(isRunning || hasFault || isCranking ? .65 : .30)),
+                      boxShadow: isRunning || hasFault
+                          ? [BoxShadow(color: stateColor.withOpacity(.14), blurRadius: 18, spreadRadius: 1)]
+                          : const [],
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text('GENERATOR STATUS', style: TextStyle(color: muted, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 14),
                         Row(
                           children: [
-                            Container(
-                              width: 13,
-                              height: 13,
-                              decoration: BoxDecoration(
-                                color: !isLive
-                                    ? muted
-                                    : (hasData && _ble.faultCode != 0)
-                                        ? red
-                                        : isRunning
-                                            ? green
-                                            : orange,
-                                shape: BoxShape.circle,
-                                boxShadow: isRunning ? [BoxShadow(color: green.withOpacity(.55), blurRadius: 12)] : [],
-                              ),
+                            _PulseDot(
+                              color: stateColor,
+                              pulse: isRunning || isCranking || hasFault,
+                              size: 13,
                             ),
                             const SizedBox(width: 10),
                             Expanded(
-                              child: Text(
-                                _engineLabel(_ble),
-                                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 250),
+                                child: Align(
+                                  key: ValueKey(_engineLabel(_ble)),
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    _engineLabel(_ble),
+                                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                                  ),
+                                ),
                               ),
                             ),
-                            const Icon(Icons.electric_bolt, color: orange, size: 28),
+                            _SpinningGeneratorIcon(
+                              spinning: isRunning || isCranking,
+                              color: stateColor,
+                            ),
                           ],
                         ),
                         const SizedBox(height: 10),
                         Text(
                           hasData
                               ? 'System: ${_ble.systemText}  •  Mode: ${_ble.mode}'
-                              : 'Connect ESP32 Bluetooth below to read live status and send commands.',
+                              : 'Tap Connect below to view live status and control remotely.',
                           style: const TextStyle(color: muted, fontSize: 12, height: 1.4),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
+                  _PowerFlowStrip(
+                    hasData: hasData,
+                    mainsOn: hasData && _ble.mainsPresent,
+                    dgOn: hasData && _ble.dgPresent,
+                    loadSource: hasData ? _ble.loadSource : 'NONE',
+                  ),
+                  const SizedBox(height: 14),
                   _lcdCard(hasData),
                   const SizedBox(height: 16),
                   Row(
                     children: [
                       Expanded(
-                        child: _statusCard(
+                        child: _animatedVoltCard(
                           'MAINS',
-                          hasData
-                              ? '${_ble.mainsVolt} V • ${_ble.mainsPresent ? "OK" : "FAIL"}'
-                              : 'NOT CONNECTED',
+                          hasData ? _ble.mainsVolt : null,
+                          hasData ? (_ble.mainsPresent ? 'OK' : 'FAIL') : 'OFFLINE',
                           Icons.power,
                           hasData && _ble.mainsPresent ? green : orange,
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: _statusCard(
+                        child: _animatedVoltCard(
                           'DG VOLTAGE',
-                          hasData
-                              ? '${_ble.dgVolt} V • ${_ble.dgPresent ? "ON" : "OFF"}'
-                              : '-- V',
+                          hasData ? _ble.dgVolt : null,
+                          hasData ? (_ble.dgPresent ? 'ON' : 'OFF') : 'OFFLINE',
                           Icons.speed,
                           cyan,
                         ),
@@ -584,7 +632,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  _bluetoothCard(),
+                  _connectionCard(),
                   const SizedBox(height: 18),
                   const Center(child: Text('ZYVOLT ELECTRICAL  •  VERSION 1.0.0', style: TextStyle(color: Color(0xFF6F8296), fontSize: 9, letterSpacing: 1))),
                 ],
@@ -596,75 +644,49 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _bluetoothCard() {
+  Widget _connectionCard() {
     final bool on = _ble.connected;
-    return Container(
+    final bool scanning = _ble.busy;
+    final String cleanStatus = on
+        ? 'Connected to ${widget.controller.name}'
+        : scanning
+            ? 'Searching for controller...'
+            : (_ble.status.toLowerCase().contains('permission')
+                ? 'Allow Nearby devices permission in Settings'
+                : 'Controller is offline');
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: panel,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withOpacity(.06)),
+        border: Border.all(color: (on ? cyan : Colors.white).withOpacity(on ? .35 : .06)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              Icon(on ? Icons.bluetooth_connected : Icons.bluetooth_disabled,
-                  color: on ? cyan : muted, size: 27),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('ESP32 BLUETOOTH', style: TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 4),
-                    Text(_ble.status, style: const TextStyle(color: muted, fontSize: 12, height: 1.3)),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                onPressed: _ble.busy ? null : (on ? _ble.disconnect : _ble.connect),
-                style: OutlinedButton.styleFrom(foregroundColor: cyan, side: const BorderSide(color: cyan)),
-                child: Text(_ble.busy ? 'WAIT...' : (on ? 'DISCONNECT' : 'CONNECT')),
-              ),
-            ],
+          _RadarIcon(
+            scanning: scanning,
+            connected: on,
+            color: on ? cyan : (scanning ? orange : muted),
           ),
-          const SizedBox(height: 10),
-          Text(
-            'Scanning for BLE device named "${widget.controller.name}".',
-            style: const TextStyle(color: muted, fontSize: 10, height: 1.4),
-          ),
-          if (on || _ble.updates > 0) ...[
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('LAST PACKET RECEIVED', style: TextStyle(color: muted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
-                if (on)
-                  TextButton(
-                    onPressed: () => _sendControlCommand('SYS:STATUS', 'Status Refresh'),
-                    child: const Text('REFRESH', style: TextStyle(fontSize: 11, color: cyan)),
-                  ),
+                const Text('CONTROLLER LINK', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: .8)),
+                const SizedBox(height: 4),
+                Text(cleanStatus, style: const TextStyle(color: muted, fontSize: 12, height: 1.3)),
               ],
             ),
-            const SizedBox(height: 4),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0F1B29),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                _ble.lastLine,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: cyan, fontWeight: FontWeight.w700),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text('Updates received: ${_ble.updates}', style: const TextStyle(color: muted, fontSize: 10)),
-          ],
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            onPressed: scanning ? null : (on ? _ble.disconnect : _ble.connect),
+            style: OutlinedButton.styleFrom(foregroundColor: cyan, side: const BorderSide(color: cyan)),
+            child: Text(scanning ? 'WAIT...' : (on ? 'DISCONNECT' : 'CONNECT')),
+          ),
         ],
       ),
     );
@@ -686,8 +708,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         child: Row(
           children: [
-            Icon(icon, color: color, size: 26),
-            const SizedBox(width: 12),
+            _PulseDot(color: color, pulse: !t.warning, size: 10),
+            const SizedBox(width: 10),
+            Icon(icon, color: color, size: 24),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -745,25 +769,52 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Text(label, style: const TextStyle(color: muted, fontSize: 11, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
           ),
           Expanded(
-            child: Text(value, style: TextStyle(color: valueColor, fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 1)),
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: Align(
+                key: ValueKey('$label:$value'),
+                alignment: Alignment.centerLeft,
+                child: Text(value, style: TextStyle(color: valueColor, fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 1)),
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _statusCard(String title, String value, IconData icon, Color accent) {
+  Widget _animatedVoltCard(String title, int? volt, String badge, IconData icon, Color accent) {
     return Container(
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white.withOpacity(.06))),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: accent, size: 23),
-          const SizedBox(height: 13),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Icon(icon, color: accent, size: 23),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: accent.withOpacity(.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(badge, style: TextStyle(color: accent, fontSize: 9, fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Text(title, style: const TextStyle(color: muted, fontSize: 10, letterSpacing: 1.1, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 5),
+          volt == null
+              ? const Text('-- V', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900))
+              : TweenAnimationBuilder<int>(
+                  tween: IntTween(begin: volt, end: volt),
+                  duration: const Duration(milliseconds: 420),
+                  curve: Curves.easeOut,
+                  builder: (_, val, __) => Text('$val V', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                ),
         ],
       ),
     );
@@ -793,6 +844,366 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 }
 
+class _PulseDot extends StatefulWidget {
+  final Color color;
+  final bool pulse;
+  final double size;
+
+  const _PulseDot({required this.color, required this.pulse, this.size = 10});
+
+  @override
+  State<_PulseDot> createState() => _PulseDotState();
+}
+
+class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+    if (widget.pulse) _ctrl.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PulseDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pulse != oldWidget.pulse) {
+      if (widget.pulse) {
+        _ctrl.repeat(reverse: true);
+      } else {
+        _ctrl.stop();
+        _ctrl.value = 0;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) {
+        final double glow = widget.pulse ? (4 + 8 * _ctrl.value) : 0;
+        final double scale = widget.pulse ? (0.9 + 0.2 * _ctrl.value) : 1.0;
+        return Transform.scale(
+          scale: scale,
+          child: Container(
+            width: widget.size,
+            height: widget.size,
+            decoration: BoxDecoration(
+              color: widget.color,
+              shape: BoxShape.circle,
+              boxShadow: widget.pulse
+                  ? [BoxShadow(color: widget.color.withOpacity(.6), blurRadius: glow, spreadRadius: 1)]
+                  : const [],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SpinningGeneratorIcon extends StatefulWidget {
+  final bool spinning;
+  final Color color;
+
+  const _SpinningGeneratorIcon({required this.spinning, required this.color});
+
+  @override
+  State<_SpinningGeneratorIcon> createState() => _SpinningGeneratorIconState();
+}
+
+class _SpinningGeneratorIconState extends State<_SpinningGeneratorIcon> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
+    if (widget.spinning) _ctrl.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SpinningGeneratorIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.spinning != oldWidget.spinning) {
+      if (widget.spinning) {
+        _ctrl.repeat();
+      } else {
+        _ctrl.stop();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RotationTransition(
+      turns: _ctrl,
+      child: Icon(
+        widget.spinning ? Icons.toys_rounded : Icons.electric_bolt,
+        color: widget.color,
+        size: 28,
+      ),
+    );
+  }
+}
+
+class _RadarIcon extends StatefulWidget {
+  final bool scanning;
+  final bool connected;
+  final Color color;
+
+  const _RadarIcon({required this.scanning, required this.connected, required this.color});
+
+  @override
+  State<_RadarIcon> createState() => _RadarIconState();
+}
+
+class _RadarIconState extends State<_RadarIcon> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300));
+    if (widget.scanning) _ctrl.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RadarIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.scanning != oldWidget.scanning) {
+      if (widget.scanning) {
+        _ctrl.repeat();
+      } else {
+        _ctrl.stop();
+        _ctrl.value = 0;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 38,
+      height: 38,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (widget.scanning)
+            AnimatedBuilder(
+              animation: _ctrl,
+              builder: (_, __) => Container(
+                width: 24 + 14 * _ctrl.value,
+                height: 24 + 14 * _ctrl.value,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: widget.color.withOpacity((1 - _ctrl.value).clamp(0.0, 1.0)),
+                    width: 2,
+                  ),
+                ),
+              ),
+            ),
+          Icon(
+            widget.connected
+                ? Icons.bluetooth_connected
+                : (widget.scanning ? Icons.bluetooth_searching : Icons.bluetooth_disabled),
+            color: widget.color,
+            size: 26,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PowerFlowStrip extends StatefulWidget {
+  final bool hasData;
+  final bool mainsOn;
+  final bool dgOn;
+  final String loadSource;
+
+  const _PowerFlowStrip({
+    required this.hasData,
+    required this.mainsOn,
+    required this.dgOn,
+    required this.loadSource,
+  });
+
+  @override
+  State<_PowerFlowStrip> createState() => _PowerFlowStripState();
+}
+
+class _PowerFlowStripState extends State<_PowerFlowStrip> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  bool get _flowing => widget.hasData && (widget.loadSource == 'MAINS' || widget.loadSource == 'DG');
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
+    if (_flowing) _ctrl.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PowerFlowStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final bool shouldFlow = _flowing;
+    if (shouldFlow && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!shouldFlow && _ctrl.isAnimating) {
+      _ctrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const green = Color(0xFF22C55E);
+    const cyan = Color(0xFF10B8D0);
+    const orange = Color(0xFFFF9800);
+    const muted = Color(0xFF9FB0C2);
+    const panel = Color(0xFF1B2D42);
+
+    final bool onMains = widget.hasData && widget.loadSource == 'MAINS';
+    final bool onDg = widget.hasData && widget.loadSource == 'DG';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withOpacity(.06)),
+      ),
+      child: Row(
+        children: [
+          _node('MAINS', Icons.power, widget.mainsOn ? green : muted, onMains),
+          Expanded(
+            child: AnimatedBuilder(
+              animation: _ctrl,
+              builder: (_, __) => CustomPaint(
+                size: const Size(double.infinity, 20),
+                painter: _FlowTrackPainter(
+                  active: onMains,
+                  reverse: false,
+                  progress: _ctrl.value,
+                  color: green,
+                ),
+              ),
+            ),
+          ),
+          _node(
+            'LOAD',
+            Icons.home_work_outlined,
+            onMains ? green : (onDg ? cyan : orange),
+            onMains || onDg,
+          ),
+          Expanded(
+            child: AnimatedBuilder(
+              animation: _ctrl,
+              builder: (_, __) => CustomPaint(
+                size: const Size(double.infinity, 20),
+                painter: _FlowTrackPainter(
+                  active: onDg,
+                  reverse: true,
+                  progress: _ctrl.value,
+                  color: cyan,
+                ),
+              ),
+            ),
+          ),
+          _node('DG', Icons.electric_bolt, widget.dgOn ? cyan : muted, onDg),
+        ],
+      ),
+    );
+  }
+
+  Widget _node(String label, IconData icon, Color color, bool highlight) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 280),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withOpacity(highlight ? .18 : .08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withOpacity(highlight ? .8 : .25)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, color: color, size: 18),
+          const SizedBox(height: 3),
+          Text(label, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: .8)),
+        ],
+      ),
+    );
+  }
+}
+
+class _FlowTrackPainter extends CustomPainter {
+  final bool active;
+  final bool reverse;
+  final double progress;
+  final Color color;
+
+  _FlowTrackPainter({
+    required this.active,
+    required this.reverse,
+    required this.progress,
+    required this.color,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double y = size.height / 2;
+    final Paint linePaint = Paint()
+      ..color = active ? color.withOpacity(.35) : Colors.white.withOpacity(.12)
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawLine(Offset(4, y), Offset(size.width - 4, y), linePaint);
+
+    if (!active) return;
+
+    final Paint dotPaint = Paint()..color = color;
+    for (int i = 0; i < 3; i++) {
+      final double t = (progress + i / 3.0) % 1.0;
+      final double norm = reverse ? (1.0 - t) : t;
+      final double x = 4 + (size.width - 8) * norm;
+      canvas.drawCircle(Offset(x, y), 3.3, dotPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FlowTrackPainter old) {
+    return old.active != active || old.progress != progress || old.color != color;
+  }
+}
+
 class HoldActionButton extends StatefulWidget {
   final String label;
   final IconData icon;
@@ -818,6 +1229,7 @@ class _HoldActionButtonState extends State<HoldActionButton> with SingleTickerPr
 
   late final AnimationController _controller;
   bool _completed = false;
+  bool _pressing = false;
 
   @override
   void initState() {
@@ -828,6 +1240,7 @@ class _HoldActionButtonState extends State<HoldActionButton> with SingleTickerPr
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed) {
           _completed = true;
+          setState(() => _pressing = false);
           widget.onConfirmed();
           _controller.reset();
         }
@@ -836,10 +1249,12 @@ class _HoldActionButtonState extends State<HoldActionButton> with SingleTickerPr
 
   void _onDown() {
     _completed = false;
+    setState(() => _pressing = true);
     _controller.forward(from: 0);
   }
 
   void _onUp() {
+    setState(() => _pressing = false);
     if (_completed) {
       _completed = false;
       return;
@@ -849,6 +1264,7 @@ class _HoldActionButtonState extends State<HoldActionButton> with SingleTickerPr
   }
 
   void _onCancel() {
+    setState(() => _pressing = false);
     if (_completed) return;
     _controller.reverse();
   }
@@ -866,47 +1282,51 @@ class _HoldActionButtonState extends State<HoldActionButton> with SingleTickerPr
       onTapDown: (_) => _onDown(),
       onTapUp: (_) => _onUp(),
       onTapCancel: _onCancel,
-      child: Container(
-        decoration: BoxDecoration(
-          color: color.withOpacity(.10),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: color.withOpacity(.55)),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(17),
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: AnimatedBuilder(
-                  animation: _controller,
-                  builder: (context, child) {
-                    return Align(
-                      alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: _controller.value,
-                        heightFactor: 1,
-                        child: ColoredBox(color: color.withOpacity(.28)),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 14),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: Column(
-                    children: [
-                      Icon(widget.icon, color: color, size: 32),
-                      const SizedBox(height: 8),
-                      Text(widget.label, style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
-                      const SizedBox(height: 4),
-                      const Text('Hold 1 sec', style: TextStyle(color: muted, fontSize: 10)),
-                    ],
+      child: AnimatedScale(
+        scale: _pressing ? 0.97 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        child: Container(
+          decoration: BoxDecoration(
+            color: color.withOpacity(.10),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: color.withOpacity(_pressing ? .90 : .55)),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(17),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: AnimatedBuilder(
+                    animation: _controller,
+                    builder: (context, child) {
+                      return Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: _controller.value,
+                          heightFactor: 1,
+                          child: ColoredBox(color: color.withOpacity(.30)),
+                        ),
+                      );
+                    },
                   ),
                 ),
-              ),
-            ],
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 14),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Column(
+                      children: [
+                        Icon(widget.icon, color: color, size: 32),
+                        const SizedBox(height: 8),
+                        Text(widget.label, style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
+                        const SizedBox(height: 4),
+                        const Text('Hold 1 sec', style: TextStyle(color: muted, fontSize: 10)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
