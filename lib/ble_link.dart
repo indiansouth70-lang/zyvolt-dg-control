@@ -6,8 +6,8 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 class BleLink extends ChangeNotifier {
   static final Guid serviceUuid = Guid('4fafc201-1fb5-459e-8fcc-c5c9c331914b');
-  static final Guid statusUuid  = Guid('beb5483e-36e1-4688-b7f5-ea07361b26a8'); // Read + Notify
-  static final Guid commandUuid = Guid('beb5483e-36e1-4688-b7f5-ea07361b26a9'); // Write
+  static final Guid statusUuid  = Guid('beb5483e-36e1-4688-b7f5-ea07361b26a8');
+  static final Guid commandUuid = Guid('beb5483e-36e1-4688-b7f5-ea07361b26a9');
 
   final String deviceName;
 
@@ -19,7 +19,6 @@ class BleLink extends ChangeNotifier {
   bool busy = false;
   bool connected = false;
 
-  // Arduino UNO theke asha live data
   String mode = 'AUTO';
   String engineState = 'OFF';
   String loadSource = 'NONE';
@@ -27,7 +26,7 @@ class BleLink extends ChangeNotifier {
   int dgVolt = 0;
   bool mainsPresent = false;
   bool dgPresent = false;
-  int faultCode = 0; // 0 = NONE, 1 = START FAIL, 2 = DG RUN FAIL
+  int faultCode = 0;
   String systemText = 'OFFLINE';
 
   bool get hasTelemetry => updates > 0;
@@ -97,6 +96,17 @@ class BleLink extends ChangeNotifier {
     }
   }
 
+  String _friendlyError(Object e) {
+    final msg = e.toString().toLowerCase();
+    if (msg.contains('permission')) {
+      return 'Allow Nearby Devices permission in Settings';
+    }
+    if (msg.contains('timeout')) {
+      return 'Connection timed out';
+    }
+    return 'Connection failed';
+  }
+
   Future<void> connect() async {
     if (busy || connected) return;
     final target = deviceName.trim().toLowerCase();
@@ -110,7 +120,7 @@ class BleLink extends ChangeNotifier {
 
     try {
       if (!await FlutterBluePlus.isSupported) {
-        _update(() => status = 'Bluetooth LE is not supported on this phone');
+        _update(() => status = 'Bluetooth is not supported on this phone');
         return;
       }
 
@@ -119,7 +129,7 @@ class BleLink extends ChangeNotifier {
           .first
           .timeout(const Duration(seconds: 5));
       if (adapter != BluetoothAdapterState.on) {
-        _update(() => status = 'Bluetooth is OFF. Turn it on and try again');
+        _update(() => status = 'Turn ON Bluetooth and try again');
         return;
       }
 
@@ -152,9 +162,15 @@ class BleLink extends ChangeNotifier {
       } catch (_) {}
 
       if (dev == null) {
-        _update(() => status = scanError != null
-            ? 'Scan failed: $scanError'
-            : '$deviceName not found. Is ESP32 powered on?');
+        _update(() {
+          if (scanError != null) {
+            status = scanError!.toLowerCase().contains('permission')
+                ? 'Allow Nearby Devices permission in Settings'
+                : 'Unable to scan for $deviceName';
+          } else {
+            status = '$deviceName not found. Check controller power.';
+          }
+        });
         return;
       }
 
@@ -182,7 +198,7 @@ class BleLink extends ChangeNotifier {
         } catch (_) {}
       }
 
-      _update(() => status = 'Discovering BLE channels...');
+      _update(() => status = 'Syncing with controller...');
 
       final services = await dev.discoverServices();
       BluetoothCharacteristic? statusChar;
@@ -202,7 +218,7 @@ class BleLink extends ChangeNotifier {
       if (statusChar == null) {
         _update(() {
           connected = true;
-          status = 'Connected, but status channel was not found';
+          status = 'Connected (Limited status)';
         });
         return;
       }
@@ -217,9 +233,7 @@ class BleLink extends ChangeNotifier {
 
       _update(() {
         connected = true;
-        status = _commandChar != null
-            ? 'Connected (Live Read & Control)'
-            : 'Connected (Read-Only: command channel missing)';
+        status = _commandChar != null ? 'Connected' : 'Connected (Read-Only)';
       });
 
       if (_commandChar != null) {
@@ -229,7 +243,7 @@ class BleLink extends ChangeNotifier {
       _update(() {
         connected = false;
         _commandChar = null;
-        status = 'Error: $e';
+        status = _friendlyError(e);
       });
     } finally {
       _update(() => busy = false);
@@ -238,7 +252,7 @@ class BleLink extends ChangeNotifier {
 
   Future<bool> sendCommand(String cmd) async {
     if (!connected || _commandChar == null) {
-      _update(() => status = 'Not ready to send command');
+      _update(() => status = 'Not ready');
       return false;
     }
 
@@ -248,8 +262,8 @@ class BleLink extends ChangeNotifier {
           _commandChar!.properties.writeWithoutResponse;
       await _commandChar!.write(bytes, withoutResponse: useWithoutResp);
       return true;
-    } catch (e) {
-      _update(() => status = 'Command error: $e');
+    } catch (_) {
+      _update(() => status = 'Command failed');
       return false;
     }
   }
