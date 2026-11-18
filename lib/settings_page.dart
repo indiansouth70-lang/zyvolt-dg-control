@@ -48,6 +48,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool saving = false;
   bool hidePw = true;
   String? pwError;
+  int _lastSyncedVersion = -1;
   final TextEditingController pwController = TextEditingController();
 
   final List<SettingItem> autoItems = [
@@ -55,6 +56,7 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingItem('CRANK ON TIME', 'sec', 1, 10, 1, 3),
     SettingItem('CRANK OFF TIME', 'sec', 1, 10, 1, 3),
     SettingItem('CRANK ATTEMPT', 'times', 1, 10, 1, 5),
+    SettingItem('DG RUN DETECT DELAY', 'sec', 1, 10, 1, 3),
     SettingItem('DG LOAD DELAY', 'sec', 1, 20, 1, 5),
     SettingItem('DG TO MAINS LOAD DELAY', 'sec', 1, 20, 1, 3),
     SettingItem('DG STOP DELAY', 'sec', 1, 60, 1, 10),
@@ -66,6 +68,7 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingItem('CRANK ON TIME', 'sec', 1, 10, 1, 3),
     SettingItem('CRANK OFF TIME', 'sec', 1, 10, 1, 3),
     SettingItem('CRANK ATTEMPT', 'times', 1, 10, 1, 5),
+    SettingItem('DG RUN DETECT DELAY', 'sec', 1, 10, 1, 3),
     SettingItem('DG LOAD DELAY', 'sec', 1, 20, 1, 5),
     SettingItem('DG STOP DELAY', 'sec', 1, 60, 1, 10),
     SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 10),
@@ -76,7 +79,8 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    _loadSaved();
+    widget.ble?.addListener(_onBleChanged);
+    _loadSaved().then((_) => _applyBleSettingsIfUpdated());
   }
 
   void _showMessage(String text, {int seconds = 2}) {
@@ -96,19 +100,31 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<void> _persistToPhone() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (int i = 0; i < autoItems.length; i++) {
+        await prefs.setInt('${_prefix}auto_v2_$i', autoItems[i].value);
+      }
+      for (int i = 0; i < manualItems.length; i++) {
+        await prefs.setInt('${_prefix}manual_v2_$i', manualItems[i].value);
+      }
+    } catch (_) {}
+  }
+
   Future<void> _loadSaved() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       setState(() {
         for (int i = 0; i < autoItems.length; i++) {
-          final v = prefs.getInt('${_prefix}auto_$i');
+          final v = prefs.getInt('${_prefix}auto_v2_$i');
           autoItems[i].value = v == null
               ? autoItems[i].defaultValue
               : v.clamp(autoItems[i].min, autoItems[i].max);
         }
         for (int i = 0; i < manualItems.length; i++) {
-          final v = prefs.getInt('${_prefix}manual_$i');
+          final v = prefs.getInt('${_prefix}manual_v2_$i');
           manualItems[i].value = v == null
               ? manualItems[i].defaultValue
               : v.clamp(manualItems[i].min, manualItems[i].max);
@@ -117,24 +133,47 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (_) {}
   }
 
+  void _onBleChanged() {
+    _applyBleSettingsIfUpdated();
+  }
+
+  Future<void> _applyBleSettingsIfUpdated() async {
+    final ble = widget.ble;
+    if (ble == null || !mounted) return;
+    if (ble.settingsVersion == _lastSyncedVersion) return;
+
+    final remoteAuto = ble.remoteAutoSettings;
+    final remoteMan = ble.remoteManSettings;
+    if (remoteAuto == null && remoteMan == null) return;
+
+    _lastSyncedVersion = ble.settingsVersion;
+    setState(() {
+      if (remoteAuto != null && remoteAuto.length == autoItems.length) {
+        for (int i = 0; i < autoItems.length; i++) {
+          autoItems[i].value = remoteAuto[i].clamp(autoItems[i].min, autoItems[i].max);
+        }
+      }
+      if (remoteMan != null && remoteMan.length == manualItems.length) {
+        for (int i = 0; i < manualItems.length; i++) {
+          manualItems[i].value = remoteMan[i].clamp(manualItems[i].min, manualItems[i].max);
+        }
+      }
+    });
+    await _persistToPhone();
+  }
+
   Future<void> _saveAll() async {
     if (saving) return;
     setState(() => saving = true);
     String message = 'Saved on this phone';
     try {
-      final prefs = await SharedPreferences.getInstance();
-      for (int i = 0; i < autoItems.length; i++) {
-        await prefs.setInt('${_prefix}auto_$i', autoItems[i].value);
-      }
-      for (int i = 0; i < manualItems.length; i++) {
-        await prefs.setInt('${_prefix}manual_$i', manualItems[i].value);
-      }
+      await _persistToPhone();
 
       if (widget.ble != null && widget.ble!.connected) {
         final autoPayload = autoItems.map((e) => e.value).join(',');
         final manPayload = manualItems.map((e) => e.value).join(',');
         final ok1 = await widget.ble!.sendCommand('SET:AUTO:$autoPayload');
-        await Future.delayed(const Duration(milliseconds: 120));
+        await Future.delayed(const Duration(milliseconds: 140));
         final ok2 = await widget.ble!.sendCommand('SET:MAN:$manPayload');
         message = (ok1 && ok2)
             ? 'Settings saved & synced'
@@ -151,7 +190,15 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void didUpdateWidget(covariant SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.isActive && !widget.isActive) {
+    if (oldWidget.ble != widget.ble) {
+      oldWidget.ble?.removeListener(_onBleChanged);
+      widget.ble?.addListener(_onBleChanged);
+    }
+    if (!oldWidget.isActive && widget.isActive) {
+      if (widget.ble != null && widget.ble!.connected) {
+        widget.ble!.sendCommand('SET:GET');
+      }
+    } else if (oldWidget.isActive && !widget.isActive) {
       unlocked = false;
       pwError = null;
       pwController.clear();
@@ -161,6 +208,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    widget.ble?.removeListener(_onBleChanged);
     pwController.dispose();
     super.dispose();
   }
@@ -250,8 +298,8 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 6),
           Text(
             bleOn
-                ? 'Controller online — changes sync directly to unit.'
-                : 'Controller offline — changes saved on phone.',
+                ? 'Controller online — synced with unit.'
+                : 'Controller offline — showing last saved values.',
             style: TextStyle(color: bleOn ? cyan : muted, fontSize: 11, height: 1.4),
           ),
           const SizedBox(height: 18),
