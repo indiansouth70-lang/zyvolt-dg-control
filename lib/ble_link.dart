@@ -29,6 +29,10 @@ class BleLink extends ChangeNotifier {
   int faultCode = 0;
   String systemText = 'OFFLINE';
 
+  List<int>? remoteAutoSettings;
+  List<int>? remoteManSettings;
+  int settingsVersion = 0;
+
   bool get hasTelemetry => updates > 0;
   bool get isAutoMode => mode == 'AUTO';
   bool get isDgRunning => engineState == 'RUN' || engineState == 'CONFIRM';
@@ -55,12 +59,50 @@ class BleLink extends ChangeNotifier {
     return (adv.isNotEmpty ? adv : r.device.platformName).trim().toLowerCase();
   }
 
+  List<int>? _parseIntList(String csv, int expectedLen) {
+    final parts = csv.split(',');
+    if (parts.length != expectedLen) return null;
+    final out = <int>[];
+    for (final p in parts) {
+      final v = int.tryParse(p.trim());
+      if (v == null) return null;
+      out.add(v);
+    }
+    return out;
+  }
+
+  void _parseSettingsPacket(String payload) {
+    List<int>? parsedAuto;
+    List<int>? parsedMan;
+
+    for (final seg in payload.split(';')) {
+      final s = seg.trim();
+      if (s.startsWith('A=')) {
+        parsedAuto = _parseIntList(s.substring(2), 9);
+      } else if (s.startsWith('M=')) {
+        parsedMan = _parseIntList(s.substring(2), 8);
+      }
+    }
+
+    if (parsedAuto != null) remoteAutoSettings = parsedAuto;
+    if (parsedMan != null) remoteManSettings = parsedMan;
+    if (parsedAuto != null || parsedMan != null) {
+      settingsVersion++;
+    }
+  }
+
   void _parseLine(String line) {
     final trimmed = line.trim();
     if (trimmed.isEmpty) return;
 
     _update(() {
       lastLine = trimmed;
+
+      if (trimmed.startsWith('SETDATA:')) {
+        _parseSettingsPacket(trimmed.substring(8));
+        return;
+      }
+
       updates++;
 
       if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
@@ -238,6 +280,8 @@ class BleLink extends ChangeNotifier {
 
       if (_commandChar != null) {
         await sendCommand('SYS:STATUS');
+        await Future.delayed(const Duration(milliseconds: 140));
+        await sendCommand('SET:GET');
       }
     } catch (e) {
       _update(() {
