@@ -304,6 +304,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _handleStopHold(bool hasData) async {
+    if (!_ble.connected) {
+      _showSnack('Connect controller first');
+      return;
+    }
+    if (hasData && _ble.isAutoMode) {
+      final bool? ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: panel,
+          title: const Text('Stop DG in AUTO mode?'),
+          content: const Text(
+            'DG will stop and controller will switch to MANUAL mode.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('CANCEL'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: FilledButton.styleFrom(backgroundColor: red, foregroundColor: Colors.white),
+              child: const Text('STOP & MANUAL'),
+            ),
+          ],
+        ),
+      );
+      if (ok == true && mounted) {
+        await _sendControlCommand('DG:FSTOP', 'Force STOP');
+      }
+      return;
+    }
+    await _sendControlCommand('DG:STOP', 'STOP');
+  }
+
   String _engineLabel(BleLink ble) {
     if (!ble.connected) return 'OFFLINE';
     if (!ble.hasTelemetry) return 'SYNCING...';
@@ -585,13 +620,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           label: 'STOP',
                           icon: Icons.stop_rounded,
                           color: red,
-                          onConfirmed: () {
-                            if (hasData && _ble.isAutoMode) {
-                              _showSnack('Switch to MANUAL mode to STOP manually');
-                              return;
-                            }
-                            _sendControlCommand('DG:STOP', 'STOP');
-                          },
+                          onConfirmed: () => _handleStopHold(hasData),
                           onShortPress: () => _showSnack('Hold the button for 1 second'),
                         ),
                       ),
