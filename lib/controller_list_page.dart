@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'about_page.dart';
+import 'ble_link.dart';
 import 'controllers.dart';
 
 const String _kListLogo = 'file_000000003ec48208af56d581a069948c.png';
@@ -59,17 +60,18 @@ class _ControllerListPageState extends State<ControllerListPage> {
     }
     final result = await showDialog<List<String>>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => _NameCodeDialog(
         title: 'Add controller',
         initialName: '',
         askCode: true,
-        confirmLabel: 'ADD',
+        confirmLabel: 'VERIFY & ADD',
         existingNames: _names(),
       ),
     );
     if (result == null) return;
     await addController(result[0], result[1]);
-    if (mounted) _snack('Controller added with PIN security');
+    if (mounted) _snack('Controller verified & added');
   }
 
   Future<void> _rename(ControllerInfo c) async {
@@ -85,32 +87,6 @@ class _ControllerListPageState extends State<ControllerListPage> {
     );
     if (result == null) return;
     await renameController(c.id, result[0]);
-  }
-
-  Future<void> _resetPin(ControllerInfo c) async {
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: panel,
-        title: const Text('Reset PIN?'),
-        content: Text('Reset "${c.name}" settings PIN back to default ($kDefaultControllerPin)?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('CANCEL'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: orange, foregroundColor: Colors.black),
-            child: const Text('RESET'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) {
-      await resetControllerPin(c.id);
-      if (mounted) _snack('PIN reset to $kDefaultControllerPin');
-    }
   }
 
   Future<void> _delete(ControllerInfo c) async {
@@ -159,14 +135,6 @@ class _ControllerListPageState extends State<ControllerListPage> {
               onTap: () {
                 Navigator.pop(ctx);
                 _rename(c);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.lock_reset, color: orange),
-              title: const Text('RESET PIN'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _resetPin(c);
               },
             ),
             ListTile(
@@ -285,7 +253,7 @@ class _ControllerListPageState extends State<ControllerListPage> {
             const Text('No controllers yet', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             const SizedBox(height: 6),
             const Text(
-              'Tap ADD CONTROLLER and enter the controller name and security PIN.',
+              'Tap ADD CONTROLLER and enter the controller name and customer phone password.',
               textAlign: TextAlign.center,
               style: TextStyle(color: muted, fontSize: 12, height: 1.4),
             ),
@@ -393,6 +361,7 @@ class _NameCodeDialogState extends State<_NameCodeDialog> {
   String? _nameError;
   String? _codeError;
   bool _hidePin = true;
+  bool _verifying = false;
 
   @override
   void initState() {
@@ -407,7 +376,9 @@ class _NameCodeDialogState extends State<_NameCodeDialog> {
     super.dispose();
   }
 
-  void _confirm() {
+  Future<void> _confirm() async {
+    if (_verifying) return;
+
     final name = _name.text.trim();
     if (name.isEmpty) {
       setState(() => _nameError = 'Enter a controller name');
@@ -417,16 +388,49 @@ class _NameCodeDialogState extends State<_NameCodeDialog> {
       setState(() => _nameError = 'This name is already used');
       return;
     }
-    if (widget.askCode) {
-      final code = _code.text.trim();
-      if (code.length < 4) {
-        setState(() => _codeError = 'Enter at least 4-digit security PIN');
-        return;
-      }
+
+    if (!widget.askCode) {
+      Navigator.pop(context, [name, '']);
+      return;
+    }
+
+    final code = _code.text.trim();
+    if (code.length < 4) {
+      setState(() => _codeError = 'Enter valid pairing password (phone no.)');
+      return;
+    }
+
+    setState(() {
+      _verifying = true;
+      _nameError = null;
+      _codeError = null;
+    });
+
+    final res = await BleLink.verifyAndPairController(name, code);
+    if (!mounted) return;
+
+    if (res == 'OK') {
       Navigator.pop(context, [name, code]);
       return;
     }
-    Navigator.pop(context, [name, '']);
+
+    setState(() {
+      _verifying = false;
+      if (res == 'PAIR:LOCKED') {
+        _codeError = 'Locked for 60s. Wait and retry.';
+      } else if (res.startsWith('PAIR:FAIL:')) {
+        final left = res.split(':').last;
+        _codeError = 'Wrong password ($left tries left)';
+      } else if (res == 'NOT_FOUND') {
+        _nameError = 'Controller "$name" not found nearby';
+      } else if (res == 'BT_OFF') {
+        _nameError = 'Turn ON Bluetooth first';
+      } else if (res == 'NO_PERM') {
+        _nameError = 'Allow Nearby Devices permission in Settings';
+      } else {
+        _codeError = 'Could not verify with controller';
+      }
+    });
   }
 
   @override
@@ -440,6 +444,7 @@ class _NameCodeDialogState extends State<_NameCodeDialog> {
           children: [
             TextField(
               controller: _name,
+              enabled: !_verifying,
               maxLength: 30,
               autofocus: true,
               decoration: InputDecoration(
@@ -455,14 +460,15 @@ class _NameCodeDialogState extends State<_NameCodeDialog> {
               const SizedBox(height: 6),
               TextField(
                 controller: _code,
-                maxLength: 8,
+                enabled: !_verifying,
+                maxLength: 15,
                 obscureText: _hidePin,
-                keyboardType: TextInputType.number,
+                keyboardType: TextInputType.phone,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: InputDecoration(
-                  labelText: 'Controller Security PIN',
-                  hintText: 'e.g. 9800',
-                  helperText: 'Same PIN will unlock Settings',
+                  labelText: 'Pairing Password (Phone No.)',
+                  hintText: 'e.g. 8250536952',
+                  helperText: 'Customer phone number set in controller',
                   errorText: _codeError,
                   suffixIcon: IconButton(
                     onPressed: () => setState(() => _hidePin = !_hidePin),
@@ -474,21 +480,43 @@ class _NameCodeDialogState extends State<_NameCodeDialog> {
                 },
               ),
             ],
+            if (_verifying) ...[
+              const SizedBox(height: 12),
+              const Row(
+                children: [
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Color(0xFFFF9800),
+                    ),
+                  ),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Verifying controller via Bluetooth...',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF9FB0C2)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: _verifying ? null : () => Navigator.pop(context),
           child: const Text('CANCEL'),
         ),
         FilledButton(
-          onPressed: _confirm,
+          onPressed: _verifying ? null : _confirm,
           style: FilledButton.styleFrom(
             backgroundColor: const Color(0xFFFF9800),
             foregroundColor: Colors.black,
           ),
-          child: Text(widget.confirmLabel),
+          child: Text(_verifying ? 'WAIT...' : widget.confirmLabel),
         ),
       ],
     );
