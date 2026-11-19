@@ -448,8 +448,8 @@ class _NameCodeDialogState extends State<_NameCodeDialog> {
               maxLength: 30,
               autofocus: true,
               decoration: InputDecoration(
-                labelText: 'Controller name',
-                hintText: 'e.g. ZYVOLT-DG-01',
+            labelText: 'Controller Name',
+hintText: 'Enter controller name',
                 errorText: _nameError,
               ),
               onChanged: (_) {
@@ -466,9 +466,9 @@ class _NameCodeDialogState extends State<_NameCodeDialog> {
                 keyboardType: TextInputType.phone,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: InputDecoration(
-                  labelText: 'Pairing Password (Phone No.)',
-                  hintText: 'e.g. 8250536952',
-                  helperText: 'Customer phone number set in controller',
+                  labelText: 'Pairing Password',
+hintText: 'Enter registered phone no.',
+helperText: 'Registered phone number',
                   errorText: _codeError,
                   suffixIcon: IconButton(
                     onPressed: () => setState(() => _hidePin = !_hidePin),
