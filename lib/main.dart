@@ -77,7 +77,7 @@ class _RootShellState extends State<RootShell> {
   @override
   void initState() {
     super.initState();
-    _ble = BleLink(widget.controller.name);
+    _ble = BleLink(widget.controller.name, pairPassword: widget.controller.code);
     _ble.addListener(_syncUnoFaults);
   }
 
