@@ -148,7 +148,7 @@ class BleLink extends ChangeNotifier {
         _completePending(_saveCompleter, 'AUTH:LOCKED');
         return;
       }
-      if (trimmed.startsWith('AUTH:FAIL') || trimmed == 'AUTH:NOPIN') {
+      if (trimmed == 'AUTH:BAD' || trimmed.startsWith('AUTH:FAIL') || trimmed == 'AUTH:NOPIN') {
         lastAuthResult = trimmed;
         _completePending(_authCompleter, trimmed);
         _completePending(_saveCompleter, trimmed);
