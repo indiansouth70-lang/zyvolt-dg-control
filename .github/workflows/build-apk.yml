@@ -56,7 +56,7 @@ jobs:
           sed -i 's/android:label="[^"]*"/android:label="ZYVOLT DG CONTROL"/' android/app/src/main/AndroidManifest.xml
           grep android:label android/app/src/main/AndroidManifest.xml
 
-      - name: Add Android Bluetooth permissions
+      - name: Add Android Bluetooth & Internet permissions
         run: |
           python - <<'EOF'
           path = "android/app/src/main/AndroidManifest.xml"
@@ -71,6 +71,7 @@ jobs:
               )
 
           perms = (
+              '    <uses-permission android:name="android.permission.INTERNET" />\n'
               '    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />\n'
               '    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" tools:targetApi="s" />\n'
               '    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />\n'
@@ -81,6 +82,19 @@ jobs:
 
           if "android.permission.BLUETOOTH_SCAN" not in xml:
               xml = xml.replace("<application", perms + "    <application", 1)
+
+          https_query = (
+              '        <intent>\n'
+              '            <action android:name="android.intent.action.VIEW" />\n'
+              '            <data android:scheme="https" />\n'
+              '        </intent>\n'
+          )
+
+          if 'android:scheme="https"' not in xml:
+              if "</queries>" in xml:
+                  xml = xml.replace("</queries>", https_query + "    </queries>", 1)
+              else:
+                  xml = xml.replace("</manifest>", "    <queries>\n" + https_query + "    </queries>\n</manifest>", 1)
 
           with open(path, "w", encoding="utf-8") as f:
               f.write(xml)
