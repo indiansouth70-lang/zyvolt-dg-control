@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'about_page.dart';
+import 'app_updater.dart';
 import 'ble_link.dart';
 import 'controllers.dart';
 
@@ -24,13 +25,17 @@ class _ControllerListPageState extends State<ControllerListPage> {
   static const red = Color(0xFFFF5964);
 
   bool loaded = false;
+@override
+void initState() {
+  super.initState();
+  loadControllers().then((_) {
+    if (mounted) setState(() => loaded = true);
+  });
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    AppUpdater.checkOnStartup(context);
+  });
+}
 
-  @override
-  void initState() {
-    super.initState();
-    loadControllers().then((_) {
-      if (mounted) setState(() => loaded = true);
-    });
   }
 
   void _snack(String text) {
