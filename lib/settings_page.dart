@@ -241,8 +241,10 @@ class _SettingsPageState extends State<SettingsPage> {
       if (resAuto == 'OK' && resMan == 'OK') {
         await _persistToPhone();
         message = 'Settings saved to controller';
-      } else if (resAuto.startsWith('AUTH:FAIL') ||
-          resMan.startsWith('AUTH:FAIL')) {
+    } else if (resAuto == 'AUTH:BAD' ||
+    resMan == 'AUTH:BAD' ||
+    resAuto.startsWith('AUTH:FAIL') ||
+    resMan.startsWith('AUTH:FAIL')) {
         _lockNow();
         message = 'PIN rejected by controller';
       }
@@ -324,7 +326,7 @@ class _SettingsPageState extends State<SettingsPage> {
         pwController.clear();
       } else if (res == 'AUTH:NOPIN') {
         pwError = 'Set PIN on controller display first';
-      } else if (res.startsWith('AUTH:FAIL')) {
+    } else if (res == 'AUTH:BAD' || res.startsWith('AUTH:FAIL')) {
         pwError = 'Wrong PIN';
       } else {
         pwError = 'Controller did not respond';
