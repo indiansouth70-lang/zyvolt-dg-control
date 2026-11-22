@@ -96,6 +96,23 @@ jobs:
               else:
                   xml = xml.replace("</manifest>", "    <queries>\n" + https_query + "    </queries>\n</manifest>", 1)
 
+          tel_query = (
+              '        <intent>\n'
+              '            <action android:name="android.intent.action.VIEW" />\n'
+              '            <data android:scheme="tel" />\n'
+              '        </intent>\n'
+              '        <intent>\n'
+              '            <action android:name="android.intent.action.DIAL" />\n'
+              '            <data android:scheme="tel" />\n'
+              '        </intent>\n'
+          )
+
+          if 'android:scheme="tel"' not in xml:
+              if "</queries>" in xml:
+                  xml = xml.replace("</queries>", tel_query + "    </queries>", 1)
+              else:
+                  xml = xml.replace("</manifest>", "    <queries>\n" + tel_query + "    </queries>\n</manifest>", 1)
+
           with open(path, "w", encoding="utf-8") as f:
               f.write(xml)
           EOF
