@@ -73,7 +73,7 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingItem('CRANK OFF TIME', 'sec', 1, 10, 1, 3),
     SettingItem('CRANK ATTEMPT', 'times', 1, 10, 1, 5),
     SettingItem('DG RUN DETECT DELAY', 'sec', 1, 10, 1, 3),
-    SettingItem('DG LOAD DELAY', 'sec', 1, 20, 1, 5),
+    SettingItem('CRANK LOAD DELAY', 'sec', 1, 20, 1, 5),
     SettingItem('DG STOP DELAY', 'sec', 1, 60, 1, 10),
     SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 10),
   ];
@@ -83,6 +83,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    manualItems[5] = SettingItem('DG LOAD DELAY', 'sec', 1, 20, 1, 5);
     widget.ble?.addListener(_onBleChanged);
     _loadSaved().then((_) => _applyBleSettingsIfUpdated());
   }
@@ -154,7 +155,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _applyBleSettingsIfUpdated() async {
     final ble = widget.ble;
-    if (ble == null || !mounted) return;
+    if (ble == null || !mounted || saving) return;
     if (ble.settingsVersion == _lastSyncedVersion) return;
 
     final remoteAuto = ble.remoteAutoSettings;
@@ -179,6 +180,12 @@ class _SettingsPageState extends State<SettingsPage> {
     await _persistToPhone();
   }
 
+  bool _isAuthReject(String res) {
+    return res == 'AUTH:LOCKED' ||
+        res == 'AUTH:BAD' ||
+        res.startsWith('AUTH:FAIL');
+  }
+
   Future<void> _saveAll() async {
     if (saving) return;
     final ble = widget.ble;
@@ -192,15 +199,29 @@ class _SettingsPageState extends State<SettingsPage> {
       return;
     }
 
+    // Snapshot user edits BEFORE any BLE transfer so SET:AUTO reply cannot overwrite Manual
+    final List<int> autoVals = autoItems.map((e) => e.value).toList();
+    final List<int> manVals = manualItems.map((e) => e.value).toList();
+
     setState(() => saving = true);
     String message = 'Sync failed — try again';
 
     try {
-      final resAuto = await ble.saveRemoteSettings(
+      String resAuto = await ble.saveRemoteSettings(
         isAuto: true,
         pin: _verifiedPin,
-        values: autoItems.map((e) => e.value).toList(),
+        values: autoVals,
       );
+
+      if (resAuto != 'OK' && !_isAuthReject(resAuto)) {
+        await Future.delayed(const Duration(milliseconds: 350));
+        if (!mounted) return;
+        resAuto = await ble.saveRemoteSettings(
+          isAuto: true,
+          pin: _verifiedPin,
+          values: autoVals,
+        );
+      }
 
       if (resAuto == 'AUTH:LOCKED') {
         if (mounted) {
@@ -216,13 +237,24 @@ class _SettingsPageState extends State<SettingsPage> {
         return;
       }
 
-      await Future.delayed(const Duration(milliseconds: 160));
+      await Future.delayed(const Duration(milliseconds: 350));
+      if (!mounted) return;
 
-      final resMan = await ble.saveRemoteSettings(
+      String resMan = await ble.saveRemoteSettings(
         isAuto: false,
         pin: _verifiedPin,
-        values: manualItems.map((e) => e.value).toList(),
+        values: manVals,
       );
+
+      if (resMan != 'OK' && !_isAuthReject(resMan)) {
+        await Future.delayed(const Duration(milliseconds: 350));
+        if (!mounted) return;
+        resMan = await ble.saveRemoteSettings(
+          isAuto: false,
+          pin: _verifiedPin,
+          values: manVals,
+        );
+      }
 
       if (resMan == 'AUTH:LOCKED') {
         if (mounted) {
@@ -239,12 +271,16 @@ class _SettingsPageState extends State<SettingsPage> {
       }
 
       if (resAuto == 'OK' && resMan == 'OK') {
+        for (int i = 0; i < autoItems.length; i++) {
+          autoItems[i].value = autoVals[i];
+        }
+        for (int i = 0; i < manualItems.length; i++) {
+          manualItems[i].value = manVals[i];
+        }
+        _lastSyncedVersion = ble.settingsVersion;
         await _persistToPhone();
         message = 'Settings saved to controller';
-    } else if (resAuto == 'AUTH:BAD' ||
-    resMan == 'AUTH:BAD' ||
-    resAuto.startsWith('AUTH:FAIL') ||
-    resMan.startsWith('AUTH:FAIL')) {
+      } else if (_isAuthReject(resAuto) || _isAuthReject(resMan)) {
         _lockNow();
         message = 'PIN rejected by controller';
       }
@@ -254,6 +290,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
     if (!mounted) return;
     setState(() => saving = false);
+    if (message == 'Settings saved to controller') {
+      await _applyBleSettingsIfUpdated();
+    }
     _showMessage(message, seconds: 2);
   }
 
@@ -267,7 +306,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!oldWidget.isActive && widget.isActive) {
       isLockedOut = false;
       pwError = null;
-      if (widget.ble != null && widget.ble!.connected) {
+      if (unlocked && widget.ble != null && widget.ble!.connected) {
         widget.ble!.sendCommand('SET:GET');
       }
     } else if (oldWidget.isActive && !widget.isActive) {
@@ -317,7 +356,11 @@ class _SettingsPageState extends State<SettingsPage> {
         _verifiedPin = pin;
         pwError = null;
         pwController.clear();
-        ble.sendCommand('SET:GET');
+        Future.delayed(const Duration(milliseconds: 180), () {
+          if (mounted && unlocked && ble.connected) {
+            ble.sendCommand('SET:GET');
+          }
+        });
       } else if (res == 'AUTH:LOCKED') {
         unlocked = false;
         isLockedOut = true;
@@ -326,7 +369,7 @@ class _SettingsPageState extends State<SettingsPage> {
         pwController.clear();
       } else if (res == 'AUTH:NOPIN') {
         pwError = 'Set PIN on controller display first';
-    } else if (res == 'AUTH:BAD' || res.startsWith('AUTH:FAIL')) {
+      } else if (res == 'AUTH:BAD' || res.startsWith('AUTH:FAIL')) {
         pwError = 'Wrong PIN';
       } else {
         pwError = 'Controller did not respond';
