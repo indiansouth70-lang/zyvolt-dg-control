@@ -171,7 +171,7 @@ class BleLink extends ChangeNotifier {
     _reconnectTimer = null;
   }
 
-  static String _nameOf(ScanResult r) {
+  static String nameOf(ScanResult r) {
     final adv = r.advertisementData.advName;
     return (adv.isNotEmpty ? adv : r.device.platformName).trim().toLowerCase();
   }
@@ -215,7 +215,6 @@ class BleLink extends ChangeNotifier {
     _update(() {
       lastLine = trimmed;
 
-      // 1. Pairing responses from ESP32
       if (trimmed == 'PAIR:OK') {
         paired = true;
         lastPairResult = 'OK';
@@ -235,7 +234,6 @@ class BleLink extends ChangeNotifier {
         return;
       }
 
-      // 2. Technician PIN responses from Controller
       if (trimmed == 'AUTH:OK') {
         pinLocked = false;
         lastAuthResult = 'AUTH:OK';
@@ -258,7 +256,6 @@ class BleLink extends ChangeNotifier {
         return;
       }
 
-      // 3. Settings save / read packets
       if (trimmed == 'SET:SAVED') {
         _completePending(_saveCompleter, 'OK');
         return;
@@ -273,7 +270,10 @@ class BleLink extends ChangeNotifier {
         return;
       }
 
-      // 4. Live Telemetry JSON
+      if (trimmed.startsWith('OTP:')) {
+        return;
+      }
+
       updates++;
 
       if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
@@ -368,7 +368,7 @@ class BleLink extends ChangeNotifier {
       await _scanSub?.cancel();
       _scanSub = FlutterBluePlus.scanResults.listen((results) {
         for (final r in results) {
-          if (_nameOf(r) == target && !found.isCompleted) {
+          if (nameOf(r) == target && !found.isCompleted) {
             found.complete(r);
           }
         }
@@ -556,119 +556,14 @@ class BleLink extends ChangeNotifier {
     );
   }
 
-  /// Option B: Used in Add Controller screen to verify Controller Name + Customer Phone Password over BLE.
-  /// Returns: 'OK', 'PAIR:FAIL:<n>', 'PAIR:LOCKED', 'NOT_FOUND', 'BT_OFF', 'NO_PERM', 'NO_RESPONSE', or 'ERROR'.
   static Future<String> verifyAndPairController(
     String targetName,
     String password,
   ) async {
-    final target = targetName.trim().toLowerCase();
-    if (target.isEmpty || password.trim().isEmpty) return 'ERROR';
-
-    BluetoothDevice? dev;
-    StreamSubscription<List<ScanResult>>? scanSub;
-    StreamSubscription<List<int>>? valSub;
-
-    try {
-      if (!await FlutterBluePlus.isSupported) return 'ERROR';
-      final adapter = await FlutterBluePlus.adapterState
-          .where((s) => s != BluetoothAdapterState.unknown)
-          .first
-          .timeout(const Duration(seconds: 5));
-      if (adapter != BluetoothAdapterState.on) return 'BT_OFF';
-
-      final found = Completer<BluetoothDevice?>();
-      String? scanErr;
-
-      scanSub = FlutterBluePlus.scanResults.listen((results) {
-        for (final r in results) {
-          if (_nameOf(r) == target && !found.isCompleted) {
-            found.complete(r.device);
-          }
-        }
-      });
-
-      FlutterBluePlus.startScan(timeout: const Duration(seconds: 9))
-          .catchError((Object e) {
-        scanErr = e.toString().toLowerCase();
-        if (!found.isCompleted) found.complete(null);
-      });
-
-      dev = await found.future
-          .timeout(const Duration(seconds: 10), onTimeout: () => null);
-      await scanSub.cancel();
-      scanSub = null;
-      try {
-        await FlutterBluePlus.stopScan();
-      } catch (_) {}
-
-      if (dev == null) {
-        if (scanErr != null && scanErr!.contains('permission')) {
-          return 'NO_PERM';
-        }
-        return 'NOT_FOUND';
-      }
-
-      await dev.connect(timeout: const Duration(seconds: 12));
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-        try {
-          await dev.requestMtu(185);
-        } catch (_) {}
-      }
-
-      final services = await dev.discoverServices();
-      BluetoothCharacteristic? statusChar;
-      BluetoothCharacteristic? cmdChar;
-      for (final s in services) {
-        if (s.uuid == serviceUuid) {
-          for (final c in s.characteristics) {
-            if (c.uuid == statusUuid) statusChar = c;
-            if (c.uuid == commandUuid) cmdChar = c;
-          }
-        }
-      }
-
-      if (statusChar == null || cmdChar == null) return 'ERROR';
-
-      final resultCompleter = Completer<String>();
-      String rxBuf = '';
-
-      await statusChar.setNotifyValue(true);
-      valSub = statusChar.onValueReceived.listen((bytes) {
-        rxBuf += utf8.decode(bytes, allowMalformed: true);
-        final parts = rxBuf.split(RegExp(r'\r?\n'));
-        rxBuf = parts.removeLast();
-        for (final raw in parts) {
-          final line = raw.trim();
-          if (line == 'PAIR:OK' && !resultCompleter.isCompleted) {
-            resultCompleter.complete('OK');
-          } else if ((line.startsWith('PAIR:FAIL') || line == 'PAIR:LOCKED') &&
-              !resultCompleter.isCompleted) {
-            resultCompleter.complete(line);
-          }
-        }
-      });
-
-      final payload = utf8.encode('PAIR:${password.trim()}\n');
-      final useWithoutResp =
-          !cmdChar.properties.write && cmdChar.properties.writeWithoutResponse;
-      await cmdChar.write(payload, withoutResponse: useWithoutResp);
-
-      return await resultCompleter.future.timeout(
-        const Duration(seconds: 5),
-        onTimeout: () => 'NO_RESPONSE',
-      );
-    } catch (e) {
-      final msg = e.toString().toLowerCase();
-      if (msg.contains('permission')) return 'NO_PERM';
-      return 'ERROR';
-    } finally {
-      await scanSub?.cancel();
-      await valSub?.cancel();
-      try {
-        await dev?.disconnect();
-      } catch (_) {}
-    }
+    final session = BleOtpSession();
+    final res = await session.startAndRequestOtp(targetName, password);
+    await session.cancelAndClose();
+    return res == 'OTP:SENT' ? 'OK' : res;
   }
 
   Future<bool> sendCommand(String cmd) async {
@@ -727,5 +622,277 @@ class BleLink extends ChangeNotifier {
       _device?.disconnect();
     } catch (_) {}
     super.dispose();
+  }
+}
+
+/// Handles Option B + Dynamic 6-digit Screen OTP during Add Controller
+class BleOtpSession {
+  BluetoothDevice? _dev;
+  BluetoothCharacteristic? _cmdChar;
+  StreamSubscription<List<int>>? _valSub;
+  StreamSubscription<BluetoothConnectionState>? _connSub;
+  Completer<String>? _pending;
+  String _rxBuf = '';
+  bool _connected = false;
+  bool _closed = false;
+
+  String _lastTarget = '';
+  String _lastPassword = '';
+
+  bool get isConnected => _connected && _cmdChar != null;
+
+  void _complete(String val) {
+    if (_pending != null && !_pending!.isCompleted) {
+      _pending!.complete(val);
+    }
+  }
+
+  void _onBytes(List<int> bytes) {
+    _rxBuf += utf8.decode(bytes, allowMalformed: true);
+    final parts = _rxBuf.split(RegExp(r'\r?\n'));
+    _rxBuf = parts.removeLast();
+    for (final raw in parts) {
+      final line = raw.trim();
+      if (line == 'PAIR:OK' ||
+          line.startsWith('PAIR:FAIL') ||
+          line == 'PAIR:LOCKED' ||
+          line == 'ERR:UNPAIRED' ||
+          line == 'OTP:SENT' ||
+          line == 'OTP:OK' ||
+          line.startsWith('OTP:BAD') ||
+          line == 'OTP:EXPIRED' ||
+          line == 'OTP:MAXFAIL') {
+        _complete(line);
+      }
+    }
+  }
+
+  Future<String> _sendAndWait(String cmd, {int timeoutSec = 5}) async {
+    if (!isConnected) return 'DISCONNECTED';
+    _pending = Completer<String>();
+    try {
+      final payload = utf8.encode('${cmd.trim()}\n');
+      final useWithoutResp = !_cmdChar!.properties.write &&
+          _cmdChar!.properties.writeWithoutResponse;
+      await _cmdChar!.write(payload, withoutResponse: useWithoutResp);
+      return await _pending!.future.timeout(
+        Duration(seconds: timeoutSec),
+        onTimeout: () => 'NO_RESPONSE',
+      );
+    } catch (_) {
+      return 'ERROR';
+    }
+  }
+
+  Future<String> startAndRequestOtp(String targetName, String password) async {
+    _lastTarget = targetName.trim();
+    _lastPassword = password.trim();
+    if (_lastTarget.isEmpty || _lastPassword.isEmpty) return 'ERROR';
+
+    await _disconnectOnly();
+    _closed = false;
+
+    final target = _lastTarget.toLowerCase();
+    StreamSubscription<List<ScanResult>>? scanSub;
+
+    try {
+      if (!await FlutterBluePlus.isSupported) return 'ERROR';
+      final adapter = await FlutterBluePlus.adapterState
+          .where((s) => s != BluetoothAdapterState.unknown)
+          .first
+          .timeout(const Duration(seconds: 5));
+      if (adapter != BluetoothAdapterState.on) return 'BT_OFF';
+
+      final found = Completer<BluetoothDevice?>();
+      String? scanErr;
+
+      scanSub = FlutterBluePlus.scanResults.listen((results) {
+        for (final r in results) {
+          if (BleLink.nameOf(r) == target && !found.isCompleted) {
+            found.complete(r.device);
+          }
+        }
+      });
+
+      FlutterBluePlus.startScan(timeout: const Duration(seconds: 9))
+          .catchError((Object e) {
+        scanErr = e.toString().toLowerCase();
+        if (!found.isCompleted) found.complete(null);
+      });
+
+      _dev = await found.future
+          .timeout(const Duration(seconds: 10), onTimeout: () => null);
+      await scanSub.cancel();
+      scanSub = null;
+      try {
+        await FlutterBluePlus.stopScan();
+      } catch (_) {}
+
+      if (_dev == null) {
+        if (scanErr != null && scanErr!.contains('permission')) {
+          return 'NO_PERM';
+        }
+        return 'NOT_FOUND';
+      }
+
+      await _dev!.connect(timeout: const Duration(seconds: 12));
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          await _dev!.requestMtu(185);
+        } catch (_) {}
+      }
+
+      _connSub = _dev!.connectionState.listen((s) {
+        if (s == BluetoothConnectionState.disconnected) {
+          _connected = false;
+          _cmdChar = null;
+          _complete('DISCONNECTED');
+        }
+      });
+
+      final services = await _dev!.discoverServices();
+      BluetoothCharacteristic? statusChar;
+      BluetoothCharacteristic? cmdChar;
+      for (final s in services) {
+        if (s.uuid == BleLink.serviceUuid) {
+          for (final c in s.characteristics) {
+            if (c.uuid == BleLink.statusUuid) statusChar = c;
+            if (c.uuid == BleLink.commandUuid) cmdChar = c;
+          }
+        }
+      }
+
+      if (statusChar == null || cmdChar == null) {
+        await _disconnectOnly();
+        return 'ERROR';
+      }
+
+      _cmdChar = cmdChar;
+      _rxBuf = '';
+      await statusChar.setNotifyValue(true);
+      _valSub = statusChar.onValueReceived.listen(_onBytes);
+      _connected = true;
+
+      final pairRes = await _sendAndWait('PAIR:$_lastPassword', timeoutSec: 5);
+      if (pairRes != 'PAIR:OK') {
+        await _disconnectOnly();
+        return pairRes;
+      }
+
+      await Future.delayed(const Duration(milliseconds: 120));
+      final otpRes = await _sendAndWait('OTP:REQ', timeoutSec: 5);
+      if (otpRes != 'OTP:SENT') {
+        await _disconnectOnly();
+      }
+      return otpRes;
+    } catch (e) {
+      await _disconnectOnly();
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('permission')) return 'NO_PERM';
+      return 'ERROR';
+    } finally {
+      await scanSub?.cancel();
+    }
+  }
+
+  Future<String> resendOtp() async {
+    if (!isConnected) {
+      return startAndRequestOtp(_lastTarget, _lastPassword);
+    }
+    final res = await _sendAndWait('OTP:REQ', timeoutSec: 5);
+    if (res == 'ERR:UNPAIRED' || res == 'DISCONNECTED') {
+      return startAndRequestOtp(_lastTarget, _lastPassword);
+    }
+    return res;
+  }
+
+  Future<String> verifyOtp(String otp) async {
+    final code = otp.trim();
+    if (!isConnected) {
+      // Reconnect briefly and re-authenticate pairing password before checking OTP
+      final recon = await _reconnectAndPairOnly();
+      if (recon != 'PAIR:OK') return recon;
+    }
+    return _sendAndWait('OTP:VER:$code', timeoutSec: 5);
+  }
+
+  Future<String> _reconnectAndPairOnly() async {
+    if (_lastTarget.isEmpty || _lastPassword.isEmpty) return 'DISCONNECTED';
+    await _disconnectOnly();
+    final target = _lastTarget.toLowerCase();
+    StreamSubscription<List<ScanResult>>? scanSub;
+    try {
+      final found = Completer<BluetoothDevice?>();
+      scanSub = FlutterBluePlus.scanResults.listen((results) {
+        for (final r in results) {
+          if (BleLink.nameOf(r) == target && !found.isCompleted) {
+            found.complete(r.device);
+          }
+        }
+      });
+      FlutterBluePlus.startScan(timeout: const Duration(seconds: 7))
+          .catchError((_) {
+        if (!found.isCompleted) found.complete(null);
+      });
+      _dev = await found.future
+          .timeout(const Duration(seconds: 8), onTimeout: () => null);
+      await scanSub.cancel();
+      try {
+        await FlutterBluePlus.stopScan();
+      } catch (_) {}
+      if (_dev == null) return 'NOT_FOUND';
+
+      await _dev!.connect(timeout: const Duration(seconds: 10));
+      final services = await _dev!.discoverServices();
+      BluetoothCharacteristic? statusChar;
+      BluetoothCharacteristic? cmdChar;
+      for (final s in services) {
+        if (s.uuid == BleLink.serviceUuid) {
+          for (final c in s.characteristics) {
+            if (c.uuid == BleLink.statusUuid) statusChar = c;
+            if (c.uuid == BleLink.commandUuid) cmdChar = c;
+          }
+        }
+      }
+      if (statusChar == null || cmdChar == null) return 'ERROR';
+      _cmdChar = cmdChar;
+      _rxBuf = '';
+      await statusChar.setNotifyValue(true);
+      _valSub = statusChar.onValueReceived.listen(_onBytes);
+      _connected = true;
+      return await _sendAndWait('PAIR:$_lastPassword', timeoutSec: 4);
+    } catch (_) {
+      return 'ERROR';
+    } finally {
+      await scanSub?.cancel();
+    }
+  }
+
+  Future<void> _disconnectOnly() async {
+    _connected = false;
+    _cmdChar = null;
+    await _valSub?.cancel();
+    _valSub = null;
+    await _connSub?.cancel();
+    _connSub = null;
+    try {
+      await _dev?.disconnect();
+    } catch (_) {}
+    _dev = null;
+  }
+
+  Future<void> cancelAndClose({bool sendCancel = true}) async {
+    if (_closed) return;
+    _closed = true;
+    if (sendCancel && isConnected) {
+      try {
+        final payload = utf8.encode('OTP:CANCEL\n');
+        final useWithoutResp = !_cmdChar!.properties.write &&
+            _cmdChar!.properties.writeWithoutResponse;
+        await _cmdChar!.write(payload, withoutResponse: useWithoutResp);
+        await Future.delayed(const Duration(milliseconds: 80));
+      } catch (_) {}
+    }
+    await _disconnectOnly();
   }
 }
