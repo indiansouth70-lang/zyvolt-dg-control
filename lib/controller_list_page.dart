@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -25,18 +27,17 @@ class _ControllerListPageState extends State<ControllerListPage> {
   static const red = Color(0xFFFF5964);
 
   bool loaded = false;
-@override
-void initState() {
-  super.initState();
-  loadControllers().then((_) {
-    if (mounted) setState(() => loaded = true);
-  });
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    AppUpdater.checkOnStartup(context);
-  });
-}
 
-  
+  @override
+  void initState() {
+    super.initState();
+    loadControllers().then((_) {
+      if (mounted) setState(() => loaded = true);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      AppUpdater.checkOnStartup(context);
+    });
+  }
 
   void _snack(String text) {
     final messenger = ScaffoldMessenger.of(context);
@@ -258,7 +259,7 @@ void initState() {
             const Text('No controllers yet', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             const SizedBox(height: 6),
             const Text(
-              'Tap ADD CONTROLLER and enter the controller name and customer phone password.',
+              'Tap ADD CONTROLLER, enter name & password, then enter the 6-digit OTP shown on controller LCD.',
               textAlign: TextAlign.center,
               style: TextStyle(color: muted, fontSize: 12, height: 1.4),
             ),
@@ -361,12 +362,23 @@ class _NameCodeDialog extends StatefulWidget {
 }
 
 class _NameCodeDialogState extends State<_NameCodeDialog> {
+  static const orange = Color(0xFFFF9800);
+  static const cyan = Color(0xFF10B8D0);
+  static const muted = Color(0xFF9FB0C2);
+
   late final TextEditingController _name;
   final TextEditingController _code = TextEditingController();
+  final TextEditingController _otp = TextEditingController();
+
   String? _nameError;
   String? _codeError;
+  String? _otpError;
   bool _hidePin = true;
   bool _verifying = false;
+  bool _otpStep = false;
+  int _otpSecondsLeft = 0;
+  Timer? _otpTimer;
+  BleOtpSession? _otpSession;
 
   @override
   void initState() {
@@ -376,152 +388,342 @@ class _NameCodeDialogState extends State<_NameCodeDialog> {
 
   @override
   void dispose() {
+    _otpTimer?.cancel();
+    _otpSession?.cancelAndClose();
     _name.dispose();
     _code.dispose();
+    _otp.dispose();
     super.dispose();
+  }
+
+  void _startOtpCountdown() {
+    _otpTimer?.cancel();
+    setState(() => _otpSecondsLeft = 60);
+    _otpTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_otpSecondsLeft <= 1) {
+        t.cancel();
+        setState(() => _otpSecondsLeft = 0);
+      } else {
+        setState(() => _otpSecondsLeft--);
+      }
+    });
+  }
+
+  void _applyRequestError(String res, String name) {
+    if (res == 'PAIR:LOCKED') {
+      _codeError = 'Locked for 60s. Wait and retry.';
+    } else if (res.startsWith('PAIR:FAIL:')) {
+      final left = res.split(':').last;
+      _codeError = 'Wrong password ($left tries left)';
+    } else if (res == 'NOT_FOUND') {
+      _nameError = 'Controller "$name" not found nearby';
+    } else if (res == 'BT_OFF') {
+      _nameError = 'Turn ON Bluetooth first';
+    } else if (res == 'NO_PERM') {
+      _nameError = 'Allow Nearby Devices permission in Settings';
+    } else {
+      _codeError = 'Could not reach controller';
+    }
   }
 
   Future<void> _confirm() async {
     if (_verifying) return;
 
     final name = _name.text.trim();
-    if (name.isEmpty) {
-      setState(() => _nameError = 'Enter a controller name');
-      return;
-    }
-    if (widget.existingNames.contains(name.toLowerCase())) {
-      setState(() => _nameError = 'This name is already used');
-      return;
-    }
-
     if (!widget.askCode) {
+      if (name.isEmpty) {
+        setState(() => _nameError = 'Enter a controller name');
+        return;
+      }
+      if (widget.existingNames.contains(name.toLowerCase())) {
+        setState(() => _nameError = 'This name is already used');
+        return;
+      }
       Navigator.pop(context, [name, '']);
       return;
     }
 
-    final code = _code.text.trim();
-    if (code.length < 4) {
-      setState(() => _codeError = 'Enter valid pairing password (phone no.)');
+    if (!_otpStep) {
+      if (name.isEmpty) {
+        setState(() => _nameError = 'Enter a controller name');
+        return;
+      }
+      if (widget.existingNames.contains(name.toLowerCase())) {
+        setState(() => _nameError = 'This name is already used');
+        return;
+      }
+      final code = _code.text.trim();
+      if (code.length < 4) {
+        setState(() => _codeError = 'Enter valid pairing password (phone no.)');
+        return;
+      }
+
+      setState(() {
+        _verifying = true;
+        _nameError = null;
+        _codeError = null;
+      });
+
+      _otpSession?.cancelAndClose();
+      _otpSession = BleOtpSession();
+      final res = await _otpSession!.startAndRequestOtp(name, code);
+      if (!mounted) return;
+
+      if (res == 'OTP:SENT') {
+        _otp.clear();
+        setState(() {
+          _verifying = false;
+          _otpStep = true;
+          _otpError = null;
+        });
+        _startOtpCountdown();
+        return;
+      }
+
+      setState(() {
+        _verifying = false;
+        _applyRequestError(res, name);
+      });
+      return;
+    }
+
+    // Step 2: Verify 6-digit screen OTP
+    final otp = _otp.text.trim();
+    if (otp.length != 6) {
+      setState(() => _otpError = 'Enter 6-digit OTP from controller LCD');
       return;
     }
 
     setState(() {
       _verifying = true;
-      _nameError = null;
-      _codeError = null;
+      _otpError = null;
     });
 
-    final res = await BleLink.verifyAndPairController(name, code);
+    final res = await (_otpSession?.verifyOtp(otp) ?? Future.value('DISCONNECTED'));
     if (!mounted) return;
 
-    if (res == 'OK') {
-      Navigator.pop(context, [name, code]);
+    if (res == 'OTP:OK') {
+      _otpTimer?.cancel();
+      await _otpSession?.cancelAndClose(sendCancel: false);
+      if (!mounted) return;
+      Navigator.pop(context, [name, _code.text.trim()]);
       return;
     }
 
     setState(() {
       _verifying = false;
-      if (res == 'PAIR:LOCKED') {
-        _codeError = 'Locked for 60s. Wait and retry.';
-      } else if (res.startsWith('PAIR:FAIL:')) {
+      if (res.startsWith('OTP:BAD:')) {
         final left = res.split(':').last;
-        _codeError = 'Wrong password ($left tries left)';
-      } else if (res == 'NOT_FOUND') {
-        _nameError = 'Controller "$name" not found nearby';
-      } else if (res == 'BT_OFF') {
-        _nameError = 'Turn ON Bluetooth first';
-      } else if (res == 'NO_PERM') {
-        _nameError = 'Allow Nearby Devices permission in Settings';
+        _otpError = 'Wrong OTP ($left tries left)';
+      } else if (res == 'OTP:EXPIRED') {
+        _otpSecondsLeft = 0;
+        _otpTimer?.cancel();
+        _otpError = 'OTP expired. Tap RESEND OTP.';
+      } else if (res == 'OTP:MAXFAIL') {
+        _otpSecondsLeft = 0;
+        _otpTimer?.cancel();
+        _otpError = 'Too many wrong tries. Tap RESEND OTP.';
       } else {
-        _codeError = 'Could not verify with controller';
+        _otpError = 'Could not verify. Tap RESEND OTP.';
       }
     });
+  }
+
+  Future<void> _resendOtp() async {
+    if (_verifying || _otpSession == null) return;
+    setState(() {
+      _verifying = true;
+      _otpError = null;
+    });
+    final res = await _otpSession!.resendOtp();
+    if (!mounted) return;
+    if (res == 'OTP:SENT') {
+      _otp.clear();
+      setState(() {
+        _verifying = false;
+        _otpError = null;
+      });
+      _startOtpCountdown();
+    } else {
+      setState(() {
+        _verifying = false;
+        _otpError = 'Failed to get new OTP. Check controller.';
+      });
+    }
+  }
+
+  Future<void> _cancel() async {
+    _otpTimer?.cancel();
+    await _otpSession?.cancelAndClose();
+    if (mounted) Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       backgroundColor: const Color(0xFF1B2D42),
-      title: Text(widget.title),
+      title: Text(_otpStep ? 'Enter Screen OTP' : widget.title),
       content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _name,
-              enabled: !_verifying,
-              maxLength: 30,
-              autofocus: true,
-              decoration: InputDecoration(
-            labelText: 'Controller Name',
-hintText: 'Enter controller name',
-                errorText: _nameError,
-              ),
-              onChanged: (_) {
-                if (_nameError != null) setState(() => _nameError = null);
-              },
-            ),
-            if (widget.askCode) ...[
-              const SizedBox(height: 6),
-              TextField(
-                controller: _code,
-                enabled: !_verifying,
-                maxLength: 15,
-                obscureText: _hidePin,
-                keyboardType: TextInputType.phone,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: InputDecoration(
-                  labelText: 'Pairing Password',
-hintText: 'Enter registered phone no.',
-helperText: 'Registered phone number',
-                  errorText: _codeError,
-                  suffixIcon: IconButton(
-                    onPressed: () => setState(() => _hidePin = !_hidePin),
-                    icon: Icon(_hidePin ? Icons.visibility_off : Icons.visibility),
-                  ),
-                ),
-                onChanged: (_) {
-                  if (_codeError != null) setState(() => _codeError = null);
-                },
-              ),
-            ],
-            if (_verifying) ...[
-              const SizedBox(height: 12),
-              const Row(
+        child: !_otpStep
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Color(0xFFFF9800),
+                  TextField(
+                    controller: _name,
+                    enabled: !_verifying,
+                    maxLength: 30,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: 'Controller Name',
+                      hintText: 'Enter controller name',
+                      errorText: _nameError,
+                    ),
+                    onChanged: (_) {
+                      if (_nameError != null) setState(() => _nameError = null);
+                    },
+                  ),
+                  if (widget.askCode) ...[
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _code,
+                      enabled: !_verifying,
+                      maxLength: 15,
+                      obscureText: _hidePin,
+                      keyboardType: TextInputType.phone,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: InputDecoration(
+                        labelText: 'Pairing Password',
+                        hintText: 'Enter registered phone no.',
+                        helperText: 'Registered phone number',
+                        errorText: _codeError,
+                        suffixIcon: IconButton(
+                          onPressed: () => setState(() => _hidePin = !_hidePin),
+                          icon: Icon(_hidePin ? Icons.visibility_off : Icons.visibility),
+                        ),
+                      ),
+                      onChanged: (_) {
+                        if (_codeError != null) setState(() => _codeError = null);
+                      },
+                    ),
+                  ],
+                  if (_verifying) ...[
+                    const SizedBox(height: 12),
+                    const Row(
+                      children: [
+                        SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: orange),
+                        ),
+                        SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Requesting OTP from controller...',
+                            style: TextStyle(fontSize: 12, color: muted),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: cyan.withOpacity(.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: cyan.withOpacity(.45)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _name.text.trim(),
+                          style: const TextStyle(color: orange, fontWeight: FontWeight.w900, fontSize: 13),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Enter the 6-digit OTP displayed on the controller LCD screen.',
+                          style: TextStyle(color: Colors.white, fontSize: 12, height: 1.35),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _otpSecondsLeft > 0
+                              ? 'Valid for $_otpSecondsLeft sec'
+                              : 'OTP expired — tap RESEND OTP',
+                          style: TextStyle(
+                            color: _otpSecondsLeft > 0 ? cyan : const Color(0xFFFF5964),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Verifying controller via Bluetooth...',
-                      style: TextStyle(fontSize: 12, color: Color(0xFF9FB0C2)),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _otp,
+                    enabled: !_verifying,
+                    maxLength: 6,
+                    autofocus: true,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 6,
+                    ),
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: InputDecoration(
+                      labelText: '6-Digit Screen OTP',
+                      hintText: '------',
+                      counterText: '',
+                      errorText: _otpError,
+                      border: const OutlineInputBorder(),
+                    ),
+                    onChanged: (_) {
+                      if (_otpError != null) setState(() => _otpError = null);
+                    },
+                    onSubmitted: (_) => _confirm(),
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: (!_verifying && _otpSecondsLeft <= 45) ? _resendOtp : null,
+                      icon: const Icon(Icons.refresh, size: 16),
+                      label: const Text('RESEND OTP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
                   ),
                 ],
               ),
-            ],
-          ],
-        ),
       ),
       actions: [
         TextButton(
-          onPressed: _verifying ? null : () => Navigator.pop(context),
+          onPressed: _verifying ? null : _cancel,
           child: const Text('CANCEL'),
         ),
         FilledButton(
           onPressed: _verifying ? null : _confirm,
           style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFFFF9800),
+            backgroundColor: orange,
             foregroundColor: Colors.black,
           ),
-          child: Text(_verifying ? 'WAIT...' : widget.confirmLabel),
+          child: Text(
+            _verifying
+                ? 'WAIT...'
+                : (!widget.askCode
+                    ? widget.confirmLabel
+                    : (_otpStep ? 'VERIFY & ADD' : 'GET OTP')),
+          ),
         ),
       ],
     );
