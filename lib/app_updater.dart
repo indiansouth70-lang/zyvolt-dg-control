@@ -5,12 +5,25 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class AppUpdater {
-  static const int currentBuild = 2;
-  static const String currentVersion = '1.1.0';
+  static const int currentBuild = 3;
+  static const String currentVersion = '1.2.0';
   static const String versionUrl =
       'https://raw.githubusercontent.com/indiansouth70-lang/zyvolt-updates/main/version.json';
 
+  static const String _trustedHost = 'github.com';
+  static const String _trustedPathPrefix =
+      '/indiansouth70-lang/zyvolt-updates/releases/';
+
   static bool _checkedThisSession = false;
+
+  static bool _isTrustedApkUri(Uri? uri) {
+    if (uri == null) return false;
+    if (uri.scheme != 'https') return false;
+    if (uri.userInfo.isNotEmpty) return false;
+    if (uri.host.toLowerCase() != _trustedHost) return false;
+    if (!uri.path.startsWith(_trustedPathPrefix)) return false;
+    return true;
+  }
 
   static Future<void> checkOnStartup(BuildContext context) async {
     if (_checkedThisSession) return;
@@ -59,7 +72,15 @@ class AppUpdater {
         return;
       }
 
-      final body = await res.transform(utf8.decoder).join();
+      final chunks = <int>[];
+      await for (final chunk in res.timeout(const Duration(seconds: 6))) {
+        chunks.addAll(chunk);
+        if (chunks.length > 65536) {
+          return;
+        }
+      }
+
+      final body = utf8.decode(chunks);
       final decoded = jsonDecode(body);
       if (decoded is! Map<String, dynamic>) return;
 
@@ -71,7 +92,8 @@ class AppUpdater {
       final String notes = (decoded['notes'] ?? '').toString().trim();
       final bool force = decoded['force'] == true;
 
-      if (remoteBuild <= currentBuild || apkUrl.isEmpty) {
+      final downloadUri = Uri.tryParse(apkUrl);
+      if (remoteBuild <= currentBuild || !_isTrustedApkUri(downloadUri)) {
         if (manual && context.mounted) {
           messenger.hideCurrentSnackBar();
           messenger.showSnackBar(
@@ -171,10 +193,9 @@ class AppUpdater {
                 ),
                 onPressed: () async {
                   if (!force) Navigator.of(dialogCtx).pop();
-                  final downloadUri = Uri.tryParse(apkUrl);
-                  if (downloadUri != null) {
+                  if (_isTrustedApkUri(downloadUri)) {
                     await launchUrl(
-                      downloadUri,
+                      downloadUri!,
                       mode: LaunchMode.externalApplication,
                     );
                   }
