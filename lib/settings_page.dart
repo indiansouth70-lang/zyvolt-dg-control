@@ -50,6 +50,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool autoSet = true;
   bool saving = false;
   bool hidePw = true;
+  bool _hasLocalEdits = false;
   String? pwError;
   String _verifiedPin = '';
   int _lastSyncedVersion = -1;
@@ -73,7 +74,7 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingItem('CRANK OFF TIME', 'sec', 1, 10, 1, 3),
     SettingItem('CRANK ATTEMPT', 'times', 1, 10, 1, 5),
     SettingItem('DG RUN DETECT DELAY', 'sec', 1, 10, 1, 3),
-    SettingItem('CRANK LOAD DELAY', 'sec', 1, 20, 1, 5),
+    SettingItem('DG LOAD DELAY', 'sec', 1, 20, 1, 5),
     SettingItem('DG STOP DELAY', 'sec', 1, 60, 1, 10),
     SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 10),
   ];
@@ -83,7 +84,6 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    manualItems[5] = SettingItem('DG LOAD DELAY', 'sec', 1, 20, 1, 5);
     widget.ble?.addListener(_onBleChanged);
     _loadSaved().then((_) => _applyBleSettingsIfUpdated());
   }
@@ -145,6 +145,7 @@ class _SettingsPageState extends State<SettingsPage> {
         setState(() {
           unlocked = false;
           _verifiedPin = '';
+          _hasLocalEdits = false;
           isLockedOut = false;
           pwController.clear();
         });
@@ -153,10 +154,11 @@ class _SettingsPageState extends State<SettingsPage> {
     _applyBleSettingsIfUpdated();
   }
 
-  Future<void> _applyBleSettingsIfUpdated() async {
+  Future<void> _applyBleSettingsIfUpdated({bool force = false}) async {
     final ble = widget.ble;
     if (ble == null || !mounted || saving) return;
-    if (ble.settingsVersion == _lastSyncedVersion) return;
+    if (!force && _hasLocalEdits) return;
+    if (!force && ble.settingsVersion == _lastSyncedVersion) return;
 
     final remoteAuto = ble.remoteAutoSettings;
     final remoteMan = ble.remoteManSettings;
@@ -183,7 +185,8 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _isAuthReject(String res) {
     return res == 'AUTH:LOCKED' ||
         res == 'AUTH:BAD' ||
-        res.startsWith('AUTH:FAIL');
+        res.startsWith('AUTH:FAIL') ||
+        res == 'ERR:UNPAIRED';
   }
 
   Future<void> _saveAll() async {
@@ -191,6 +194,10 @@ class _SettingsPageState extends State<SettingsPage> {
     final ble = widget.ble;
     if (ble == null || !ble.connected) {
       _showMessage('Connect controller first');
+      return;
+    }
+    if (ble.pairPassword.trim().isNotEmpty && !ble.paired) {
+      _showMessage('Controller password not verified');
       return;
     }
     if (_verifiedPin.length != 4) {
@@ -229,11 +236,18 @@ class _SettingsPageState extends State<SettingsPage> {
             unlocked = false;
             isLockedOut = true;
             _verifiedPin = '';
+            _hasLocalEdits = false;
             pwController.clear();
             saving = false;
           });
         }
         _showMessage('SETTINGS LOCKED');
+        return;
+      }
+
+      if (resAuto == 'ERR:UNPAIRED') {
+        if (mounted) setState(() => saving = false);
+        _showMessage('Controller password not verified');
         return;
       }
 
@@ -262,6 +276,7 @@ class _SettingsPageState extends State<SettingsPage> {
             unlocked = false;
             isLockedOut = true;
             _verifiedPin = '';
+            _hasLocalEdits = false;
             pwController.clear();
             saving = false;
           });
@@ -277,6 +292,7 @@ class _SettingsPageState extends State<SettingsPage> {
         for (int i = 0; i < manualItems.length; i++) {
           manualItems[i].value = manVals[i];
         }
+        _hasLocalEdits = false;
         _lastSyncedVersion = ble.settingsVersion;
         await _persistToPhone();
         message = 'Settings saved to controller';
@@ -291,7 +307,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!mounted) return;
     setState(() => saving = false);
     if (message == 'Settings saved to controller') {
-      await _applyBleSettingsIfUpdated();
+      await _applyBleSettingsIfUpdated(force: true);
     }
     _showMessage(message, seconds: 2);
   }
@@ -313,6 +329,7 @@ class _SettingsPageState extends State<SettingsPage> {
       unlocked = false;
       isLockedOut = false;
       _verifiedPin = '';
+      _hasLocalEdits = false;
       pwError = null;
       pwController.clear();
       _loadSaved();
@@ -322,6 +339,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     widget.ble?.removeListener(_onBleChanged);
+    _verifiedPin = '';
     pwController.dispose();
     super.dispose();
   }
@@ -339,6 +357,10 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() => pwError = 'Connect to controller first');
       return;
     }
+    if (ble.pairPassword.trim().isNotEmpty && !ble.paired) {
+      setState(() => pwError = 'Controller password not verified');
+      return;
+    }
 
     setState(() {
       unlocking = true;
@@ -354,6 +376,7 @@ class _SettingsPageState extends State<SettingsPage> {
         unlocked = true;
         isLockedOut = false;
         _verifiedPin = pin;
+        _hasLocalEdits = false;
         pwError = null;
         pwController.clear();
         Future.delayed(const Duration(milliseconds: 180), () {
@@ -365,8 +388,11 @@ class _SettingsPageState extends State<SettingsPage> {
         unlocked = false;
         isLockedOut = true;
         _verifiedPin = '';
+        _hasLocalEdits = false;
         pwError = null;
         pwController.clear();
+      } else if (res == 'ERR:UNPAIRED') {
+        pwError = 'Controller password not verified';
       } else if (res == 'AUTH:NOPIN') {
         pwError = 'Set PIN on controller display first';
       } else if (res == 'AUTH:BAD' || res.startsWith('AUTH:FAIL')) {
@@ -379,6 +405,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void changeValue(SettingItem item, int direction) {
     setState(() {
+      _hasLocalEdits = true;
       item.value = (item.value + direction * item.step).clamp(item.min, item.max);
     });
   }
@@ -387,6 +414,7 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() {
       unlocked = false;
       _verifiedPin = '';
+      _hasLocalEdits = false;
       pwError = null;
       pwController.clear();
     });
