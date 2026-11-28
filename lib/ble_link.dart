@@ -6,8 +6,10 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 class BleLink extends ChangeNotifier {
   static final Guid serviceUuid = Guid('4fafc201-1fb5-459e-8fcc-c5c9c331914b');
-  static final Guid statusUuid  = Guid('beb5483e-36e1-4688-b7f5-ea07361b26a8');
+  static final Guid statusUuid = Guid('beb5483e-36e1-4688-b7f5-ea07361b26a8');
   static final Guid commandUuid = Guid('beb5483e-36e1-4688-b7f5-ea07361b26a9');
+
+  static const int _maxRxBufferChars = 2048;
 
   final String deviceName;
   final String pairPassword;
@@ -176,6 +178,10 @@ class BleLink extends ChangeNotifier {
     return (adv.isNotEmpty ? adv : r.device.platformName).trim().toLowerCase();
   }
 
+  static String _sanitizeCmd(String cmd) {
+    return cmd.replaceAll(RegExp(r'[\r\n]'), '').trim();
+  }
+
   List<int>? _parseIntList(String csv, int expectedLen) {
     final parts = csv.split(',');
     if (parts.length != expectedLen) return null;
@@ -218,12 +224,16 @@ class BleLink extends ChangeNotifier {
       if (trimmed == 'PAIR:OK') {
         paired = true;
         lastPairResult = 'OK';
+        status = 'Connected';
         _completePending(_pairCompleter, 'OK');
         return;
       }
       if (trimmed.startsWith('PAIR:FAIL') || trimmed == 'PAIR:LOCKED') {
         paired = false;
         lastPairResult = trimmed;
+        status = trimmed == 'PAIR:LOCKED'
+            ? 'Pairing locked — wait & retry'
+            : 'Wrong controller password';
         _completePending(_pairCompleter, trimmed);
         return;
       }
@@ -231,6 +241,8 @@ class BleLink extends ChangeNotifier {
         paired = false;
         lastPairResult = trimmed;
         status = 'Controller password required';
+        _completePending(_authCompleter, 'ERR:UNPAIRED');
+        _completePending(_saveCompleter, 'ERR:UNPAIRED');
         return;
       }
 
@@ -308,6 +320,9 @@ class BleLink extends ChangeNotifier {
     }
 
     _rxBuf += chunk;
+    if (_rxBuf.length > _maxRxBufferChars) {
+      _rxBuf = _rxBuf.substring(_rxBuf.length - _maxRxBufferChars);
+    }
     final parts = _rxBuf.split(RegExp(r'\r?\n'));
     _rxBuf = parts.removeLast();
     for (final line in parts) {
@@ -324,6 +339,23 @@ class BleLink extends ChangeNotifier {
       return 'Connection timed out';
     }
     return 'Connection failed';
+  }
+
+  Future<bool> _writeRaw(String cleanCmd) async {
+    if (!connected || _commandChar == null || cleanCmd.isEmpty) {
+      _update(() => status = 'Not ready');
+      return false;
+    }
+    try {
+      final bytes = utf8.encode('$cleanCmd\n');
+      final useWithoutResp = !_commandChar!.properties.write &&
+          _commandChar!.properties.writeWithoutResponse;
+      await _commandChar!.write(bytes, withoutResponse: useWithoutResp);
+      return true;
+    } catch (_) {
+      _update(() => status = 'Command failed');
+      return false;
+    }
   }
 
   Future<void> connect() async {
@@ -481,15 +513,37 @@ class BleLink extends ChangeNotifier {
 
       _update(() {
         connected = true;
-        status = _commandChar != null ? 'Connected' : 'Connected (Read-Only)';
+        status = _commandChar != null
+            ? 'Authenticating...'
+            : 'Connected (Read-Only)';
       });
       _startRssiPolling();
 
       if (_commandChar != null) {
-        if (pairPassword.trim().isNotEmpty) {
-          await sendPairPassword(pairPassword);
+        final pw = pairPassword.trim();
+        if (pw.isNotEmpty) {
+          final pairRes = await sendPairPassword(pw);
+          if (pairRes != 'OK') {
+            _update(() {
+              paired = false;
+              if (pairRes == 'PAIR:LOCKED') {
+                status = 'Pairing locked — wait & retry';
+              } else if (pairRes.startsWith('PAIR:FAIL')) {
+                status = 'Wrong controller password';
+              } else {
+                status = 'Controller pairing failed';
+              }
+            });
+            return;
+          }
           await Future.delayed(const Duration(milliseconds: 120));
+        } else {
+          _update(() {
+            paired = true;
+            status = 'Connected';
+          });
         }
+
         await sendCommand('SYS:STATUS');
         await Future.delayed(const Duration(milliseconds: 140));
         await sendCommand('SET:GET');
@@ -511,13 +565,16 @@ class BleLink extends ChangeNotifier {
 
   Future<String> sendPairPassword(String password) async {
     if (!connected || _commandChar == null) return 'OFFLINE';
-    _pairCompleter = Completer<String>();
-    final ok = await sendCommand('PAIR:${password.trim()}');
+    _completePending(_pairCompleter, 'SUPERSEDED');
+    final completer = Completer<String>();
+    _pairCompleter = completer;
+
+    final ok = await _writeRaw('PAIR:${_sanitizeCmd(password)}');
     if (!ok) {
-      _completePending(_pairCompleter, 'SEND_FAIL');
+      _completePending(completer, 'SEND_FAIL');
       return 'SEND_FAIL';
     }
-    return _pairCompleter!.future.timeout(
+    return completer.future.timeout(
       const Duration(seconds: 4),
       onTimeout: () => 'TIMEOUT',
     );
@@ -525,13 +582,17 @@ class BleLink extends ChangeNotifier {
 
   Future<String> verifyTechnicianPin(String pin) async {
     if (!connected || _commandChar == null) return 'OFFLINE';
-    _authCompleter = Completer<String>();
-    final ok = await sendCommand('AUTH:${pin.trim()}');
+    if (pairPassword.trim().isNotEmpty && !paired) return 'ERR:UNPAIRED';
+    _completePending(_authCompleter, 'SUPERSEDED');
+    final completer = Completer<String>();
+    _authCompleter = completer;
+
+    final ok = await sendCommand('AUTH:${_sanitizeCmd(pin)}');
     if (!ok) {
-      _completePending(_authCompleter, 'SEND_FAIL');
+      _completePending(completer, 'SEND_FAIL');
       return 'SEND_FAIL';
     }
-    return _authCompleter!.future.timeout(
+    return completer.future.timeout(
       const Duration(seconds: 4),
       onTimeout: () => 'TIMEOUT',
     );
@@ -543,14 +604,20 @@ class BleLink extends ChangeNotifier {
     required List<int> values,
   }) async {
     if (!connected || _commandChar == null) return 'OFFLINE';
-    _saveCompleter = Completer<String>();
+    if (pairPassword.trim().isNotEmpty && !paired) return 'ERR:UNPAIRED';
+    _completePending(_saveCompleter, 'SUPERSEDED');
+    final completer = Completer<String>();
+    _saveCompleter = completer;
+
     final prefix = isAuto ? 'SET:AUTO' : 'SET:MAN';
-    final ok = await sendCommand('$prefix:${pin.trim()}:${values.join(',')}');
+    final ok = await sendCommand(
+      '$prefix:${_sanitizeCmd(pin)}:${values.join(',')}',
+    );
     if (!ok) {
-      _completePending(_saveCompleter, 'SEND_FAIL');
+      _completePending(completer, 'SEND_FAIL');
       return 'SEND_FAIL';
     }
-    return _saveCompleter!.future.timeout(
+    return completer.future.timeout(
       const Duration(seconds: 5),
       onTimeout: () => 'TIMEOUT',
     );
@@ -567,21 +634,19 @@ class BleLink extends ChangeNotifier {
   }
 
   Future<bool> sendCommand(String cmd) async {
+    final clean = _sanitizeCmd(cmd);
+    if (clean.isEmpty) return false;
     if (!connected || _commandChar == null) {
       _update(() => status = 'Not ready');
       return false;
     }
-
-    try {
-      final bytes = utf8.encode('${cmd.trim()}\n');
-      final useWithoutResp = !_commandChar!.properties.write &&
-          _commandChar!.properties.writeWithoutResponse;
-      await _commandChar!.write(bytes, withoutResponse: useWithoutResp);
-      return true;
-    } catch (_) {
-      _update(() => status = 'Command failed');
+    if (pairPassword.trim().isNotEmpty &&
+        !paired &&
+        !clean.startsWith('PAIR:')) {
+      _update(() => status = 'Controller password required');
       return false;
     }
+    return _writeRaw(clean);
   }
 
   Future<void> disconnect() async {
@@ -627,6 +692,8 @@ class BleLink extends ChangeNotifier {
 
 /// Handles Option B + Dynamic 6-digit Screen OTP during Add Controller
 class BleOtpSession {
+  static const int _maxRxBufferChars = 2048;
+
   BluetoothDevice? _dev;
   BluetoothCharacteristic? _cmdChar;
   StreamSubscription<List<int>>? _valSub;
@@ -649,6 +716,9 @@ class BleOtpSession {
 
   void _onBytes(List<int> bytes) {
     _rxBuf += utf8.decode(bytes, allowMalformed: true);
+    if (_rxBuf.length > _maxRxBufferChars) {
+      _rxBuf = _rxBuf.substring(_rxBuf.length - _maxRxBufferChars);
+    }
     final parts = _rxBuf.split(RegExp(r'\r?\n'));
     _rxBuf = parts.removeLast();
     for (final raw in parts) {
@@ -669,13 +739,17 @@ class BleOtpSession {
 
   Future<String> _sendAndWait(String cmd, {int timeoutSec = 5}) async {
     if (!isConnected) return 'DISCONNECTED';
-    _pending = Completer<String>();
+    final clean = cmd.replaceAll(RegExp(r'[\r\n]'), '').trim();
+    if (clean.isEmpty) return 'ERROR';
+    _complete('SUPERSEDED');
+    final completer = Completer<String>();
+    _pending = completer;
     try {
-      final payload = utf8.encode('${cmd.trim()}\n');
+      final payload = utf8.encode('$clean\n');
       final useWithoutResp = !_cmdChar!.properties.write &&
           _cmdChar!.properties.writeWithoutResponse;
       await _cmdChar!.write(payload, withoutResponse: useWithoutResp);
-      return await _pending!.future.timeout(
+      return await completer.future.timeout(
         Duration(seconds: timeoutSec),
         onTimeout: () => 'NO_RESPONSE',
       );
@@ -686,7 +760,7 @@ class BleOtpSession {
 
   Future<String> startAndRequestOtp(String targetName, String password) async {
     _lastTarget = targetName.trim();
-    _lastPassword = password.trim();
+    _lastPassword = password.replaceAll(RegExp(r'[\r\n]'), '').trim();
     if (_lastTarget.isEmpty || _lastPassword.isEmpty) return 'ERROR';
 
     await _disconnectOnly();
@@ -807,9 +881,9 @@ class BleOtpSession {
   }
 
   Future<String> verifyOtp(String otp) async {
-    final code = otp.trim();
+    final code = otp.replaceAll(RegExp(r'[^0-9]'), '');
+    if (code.length != 6) return 'OTP:BAD';
     if (!isConnected) {
-      // Reconnect briefly and re-authenticate pairing password before checking OTP
       final recon = await _reconnectAndPairOnly();
       if (recon != 'PAIR:OK') return recon;
     }
@@ -843,6 +917,11 @@ class BleOtpSession {
       if (_dev == null) return 'NOT_FOUND';
 
       await _dev!.connect(timeout: const Duration(seconds: 10));
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          await _dev!.requestMtu(185);
+        } catch (_) {}
+      }
       final services = await _dev!.discoverServices();
       BluetoothCharacteristic? statusChar;
       BluetoothCharacteristic? cmdChar;
