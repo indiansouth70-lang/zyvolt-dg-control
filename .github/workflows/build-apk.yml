@@ -56,9 +56,11 @@ jobs:
           sed -i 's/android:label="[^"]*"/android:label="ZYVOLT DG CONTROL"/' android/app/src/main/AndroidManifest.xml
           grep android:label android/app/src/main/AndroidManifest.xml
 
-      - name: Add Android Bluetooth & Internet permissions
+      - name: Add Android Bluetooth, Internet permissions & Security flags
         run: |
           python - <<'EOF'
+          import re
+
           path = "android/app/src/main/AndroidManifest.xml"
           with open(path, "r", encoding="utf-8") as f:
               xml = f.read()
@@ -82,6 +84,16 @@ jobs:
 
           if "android.permission.BLUETOOTH_SCAN" not in xml:
               xml = xml.replace("<application", perms + "    <application", 1)
+
+          if "android:allowBackup=" in xml:
+              xml = re.sub(r'android:allowBackup="[^"]*"', 'android:allowBackup="false"', xml, count=1)
+          else:
+              xml = xml.replace("<application", '<application\n        android:allowBackup="false"', 1)
+
+          if "android:usesCleartextTraffic=" in xml:
+              xml = re.sub(r'android:usesCleartextTraffic="[^"]*"', 'android:usesCleartextTraffic="false"', xml, count=1)
+          else:
+              xml = xml.replace("<application", '<application\n        android:usesCleartextTraffic="false"', 1)
 
           https_query = (
               '        <intent>\n'
@@ -123,7 +135,6 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS_SECRET: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD_SECRET: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
             echo "ERROR: KEYSTORE_BASE64 secret is empty!"
@@ -141,15 +152,8 @@ jobs:
             exit 1
           fi
 
-          KPASS="$KEY_PASSWORD_SECRET"
-          if [ -z "$KPASS" ]; then
-            KPASS="$KEYSTORE_PASSWORD"
-          fi
-
           echo "KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
           echo "KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
-          echo "::add-mask::$KPASS"
-          echo "KEY_PASSWORD=$KPASS" >> "$GITHUB_ENV"
 
           mkdir -p "$HOME/.gradle/init.d"
           cat > "$HOME/.gradle/init.d/zyvolt_signing.gradle" <<'EOF'
@@ -162,7 +166,7 @@ jobs:
                       storeFile p.file(System.getenv('KEYSTORE_PATH'))
                       storePassword System.getenv('KEYSTORE_PASSWORD')
                       keyAlias System.getenv('KEY_ALIAS')
-                      keyPassword System.getenv('KEY_PASSWORD')
+                      keyPassword(System.getenv('KEY_PASSWORD') ?: System.getenv('KEYSTORE_PASSWORD'))
                     }
                   }
                   buildTypes {
@@ -176,17 +180,21 @@ jobs:
           }
           EOF
 
-      - name: Build release APK
+      - name: Build hardened release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: flutter build apk --release
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: flutter build apk --release --obfuscate --split-debug-info=build/debug-info
 
       - name: Verify APK signer
         run: |
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           APKSIGNER=$(find "$SDK/build-tools" -name apksigner -type f | sort | tail -1)
           "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk
-          rm -f "${{ runner.temp }}/zyvolt.keystore" "$HOME/.gradle/init.d/zyvolt_signing.gradle"
+
+      - name: Clean up signing secrets
+        if: always()
+        run: rm -f "${{ runner.temp }}/zyvolt.keystore" "$HOME/.gradle/init.d/zyvolt_signing.gradle"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
