@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class AppUpdater {
-  static const int currentBuild = 3;
-  static const String currentVersion = '1.2.0';
+  static const int currentBuild = 4;
+  static const String currentVersion = '1.2.1';
   static const String versionUrl =
       'https://raw.githubusercontent.com/indiansouth70-lang/zyvolt-updates/main/version.json';
 
