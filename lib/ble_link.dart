@@ -46,6 +46,10 @@ class BleLink extends ChangeNotifier {
   int settingsVersion = 0;
 
   bool get hasTelemetry => updates > 0;
+  bool get needsPassword =>
+      connected && !busy && pairPassword.trim().isNotEmpty && !paired;
+  bool get canControl =>
+      connected && hasTelemetry && _commandChar != null && !needsPassword;
   bool get isAutoMode => mode == 'AUTO';
   bool get isDgRunning => engineState == 'RUN' || engineState == 'CONFIRM';
   int get activeVolt => loadSource == 'MAINS'
@@ -286,12 +290,12 @@ class BleLink extends ChangeNotifier {
         return;
       }
 
-      updates++;
-
       if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
         try {
-          final Map<String, dynamic> data =
-              jsonDecode(trimmed) as Map<String, dynamic>;
+          final decoded = jsonDecode(trimmed);
+          if (decoded is! Map<String, dynamic>) return;
+          final Map<String, dynamic> data = decoded;
+          updates++;
           if (data['m'] is String) mode = (data['m'] as String).toUpperCase();
           if (data['e'] is String) {
             engineState = (data['e'] as String).toUpperCase();
@@ -443,8 +447,16 @@ class BleLink extends ChangeNotifier {
       });
 
       await _connSub?.cancel();
+      // connectionState replays the current (disconnected) state on subscribe,
+      // so only treat a disconnect as a lost link after we have been connected.
+      var linkEstablished = false;
       _connSub = dev.connectionState.listen((s) {
-        if (s == BluetoothConnectionState.disconnected) {
+        if (s == BluetoothConnectionState.connected) {
+          linkEstablished = true;
+          return;
+        }
+        if (s == BluetoothConnectionState.disconnected && linkEstablished) {
+          linkEstablished = false;
           _stopRssiPolling();
           _valueSub?.cancel();
           _valueSub = null;
@@ -683,9 +695,7 @@ class BleLink extends ChangeNotifier {
     _scanSub?.cancel();
     _connSub?.cancel();
     _valueSub?.cancel();
-    try {
-      _device?.disconnect();
-    } catch (_) {}
+    _device?.disconnect().ignore();
     super.dispose();
   }
 }

@@ -88,6 +88,7 @@ class _RootShellState extends State<RootShell> {
   String _lastEngineState = 'OFF';
   String? _lastMode;
   bool _wasDgRunning = false;
+  bool _hasBaseline = false;
 
   @override
   void initState() {
@@ -114,15 +115,36 @@ class _RootShellState extends State<RootShell> {
 
   void _syncUnoFaults() {
     if (!_ble.connected || !_ble.hasTelemetry) {
-      _lastFaultCode = 0;
-      _lastMainsPresent = null;
-      _lastEngineState = 'OFF';
-      _lastMode = null;
-      _wasDgRunning = false;
+      _hasBaseline = false;
       return;
     }
 
     final id = widget.controller.id;
+
+    // First packet after (re)connect is a snapshot, not a transition: record
+    // it as the baseline so a weak link doesn't re-log the same fault or
+    // "DG Started" on every reconnect.
+    if (!_hasBaseline) {
+      _hasBaseline = true;
+      _lastFaultCode = _ble.faultCode;
+      _lastEngineState = _ble.engineState;
+      _wasDgRunning = _ble.isDgRunning;
+      _lastMode = _ble.mode;
+      _lastMainsPresent = _ble.mainsPresent;
+      final active = faultStoreFor(id).value;
+      if (!_ble.mainsPresent &&
+          !active.any((f) => f.type.name == kFaultTypes[6].name)) {
+        reportFault(id, kFaultTypes[6]); // MAINS FAIL warning
+      }
+      if (_ble.faultCode == 1 &&
+          !active.any((f) => f.type.name == kFaultTypes[0].name)) {
+        reportFault(id, kFaultTypes[0]);
+      } else if (_ble.faultCode == 2 &&
+          !active.any((f) => f.type.name == kFaultTypes[3].name)) {
+        reportFault(id, kFaultTypes[3]);
+      }
+      return;
+    }
 
     // 1. Fault transitions
     if (_ble.faultCode != _lastFaultCode) {
@@ -387,7 +409,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _showSnack('Connect controller first');
       return;
     }
-    if (hasData && _ble.isAutoMode) {
+    if (_ble.needsPassword) {
+      _showSnack('Controller password error. Edit controller to fix it.');
+      return;
+    }
+    if (!hasData) {
+      _showSnack('Waiting for controller data...');
+      return;
+    }
+    if (_ble.isAutoMode) {
       _showSnack(
         isStart
             ? 'Switch to MANUAL mode to START manually'
@@ -463,7 +493,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _showSnack('Connect controller first');
       return;
     }
-    if (_ble.hasTelemetry && newAuto == _ble.isAutoMode) return;
+    if (_ble.needsPassword) {
+      _showSnack('Controller password error. Edit controller to fix it.');
+      return;
+    }
+    if (!_ble.hasTelemetry) {
+      _showSnack('Waiting for controller data...');
+      return;
+    }
+    if (newAuto == _ble.isAutoMode) return;
 
     final bool? ok = await showDialog<bool>(
       context: context,
@@ -528,6 +566,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   String _engineLabel(BleLink ble) {
     if (!ble.connected) return 'OFFLINE';
+    if (ble.needsPassword) return 'PASSWORD ERROR';
     if (!ble.hasTelemetry) return 'SYNCING...';
     switch (ble.engineState) {
       case 'RUN':
@@ -539,8 +578,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       case 'CONFIRM':
         return 'DG CHECK';
       case 'STOP':
-      case 'STOP_REST':
         return 'STOPPING';
+      case 'STOP_REST':
+        return 'STOP FAIL';
       default:
         return 'STOPPED';
     }
@@ -562,6 +602,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 : (warningList.isNotEmpty ? warningList.first.type : null);
 
             final bool isLive = _ble.connected;
+            final bool authError = _ble.needsPassword;
+            final Color linkColor =
+                authError ? red : (isLive ? green : muted);
             final bool hasData = isLive && _ble.hasTelemetry;
             final bool isRunning = hasData && _ble.isDgRunning;
             final bool isCranking = hasData && _ble.engineState == 'CRANK';
@@ -675,25 +718,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           vertical: 7,
                         ),
                         decoration: BoxDecoration(
-                          color: (isLive ? green : muted).withOpacity(.14),
+                          color: linkColor.withOpacity(.14),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
-                            color: (isLive ? green : muted).withOpacity(.55),
+                            color: linkColor.withOpacity(.55),
                           ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             _PulseDot(
-                              color: isLive ? green : muted,
-                              pulse: isLive,
+                              color: linkColor,
+                              pulse: isLive && !authError,
                               size: 7,
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              isLive ? 'ONLINE' : 'OFFLINE',
+                              authError
+                                  ? 'PASSWORD ERROR'
+                                  : (isLive ? 'ONLINE' : 'OFFLINE'),
                               style: TextStyle(
-                                color: isLive ? green : muted,
+                                color: linkColor,
                                 fontSize: 10,
                                 fontWeight: FontWeight.bold,
                                 letterSpacing: 1,
@@ -792,7 +837,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         Text(
                           hasData
                               ? 'System: ${_ble.systemText}  •  Mode: ${_ble.mode}'
-                              : 'Tap Connect below to view live status and control remotely.',
+                              : _ble.status,
                           style: const TextStyle(
                             color: muted,
                             fontSize: 12,

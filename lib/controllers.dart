@@ -144,6 +144,10 @@ Future<void> deleteController(String id) async {
         await prefs.remove(key);
       }
     }
+    // Must match DgHistoryStore._keyEvents / _keyService in dg_history.dart.
+    final upperId = id.trim().toUpperCase();
+    await prefs.remove('zyvolt_events_$upperId');
+    await prefs.remove('zyvolt_service_$upperId');
   } catch (_) {
     // Nothing else to clean up.
   }

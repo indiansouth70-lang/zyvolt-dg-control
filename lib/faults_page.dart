@@ -303,10 +303,11 @@ class _FaultsPageState extends State<FaultsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool linkOn = widget.ble?.connected ?? false;
+    final ble = widget.ble;
     return AnimatedBuilder(
-      animation: Listenable.merge([store, history]),
+      animation: Listenable.merge([store, history, if (ble != null) ble]),
       builder: (context, _) {
+        final bool linkOn = ble?.connected ?? false;
         final faults = store.value;
         final items = history.value;
         final alarmList = faults.where((f) => !f.type.warning).toList();
