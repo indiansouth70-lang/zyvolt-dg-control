@@ -4,18 +4,32 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'dg_history.dart';
+
 class ControllerInfo {
   final String id;
-  String name;
-  String code; // Stored securely in Android Keystore, never in SharedPreferences
+  final String name;
+  final String code; // Stored securely in Android Keystore
 
-  ControllerInfo({required this.id, required this.name, this.code = ''});
+  const ControllerInfo({
+    required this.id,
+    required this.name,
+    this.code = '',
+  });
+
+  ControllerInfo copyWith({String? name, String? code}) {
+    return ControllerInfo(
+      id: id,
+      name: name ?? this.name,
+      code: code ?? this.code,
+    );
+  }
 
   Map<String, dynamic> toJson() => {'id': id, 'name': name};
 
   factory ControllerInfo.fromJson(Map<String, dynamic> json) {
     return ControllerInfo(
-      id: json['id'].toString(),
+      id: (json['id'] ?? '').toString(),
       name: (json['name'] ?? 'Controller').toString(),
       code: (json['code'] ?? '').toString(),
     );
@@ -31,12 +45,18 @@ const FlutterSecureStorage _secureStorage = FlutterSecureStorage(
 
 String _codeKey(String controllerId) => 'zyvolt_ctrl_code_$controllerId';
 
-/// The list of controllers saved on this phone.
 final ValueNotifier<List<ControllerInfo>> controllerStore =
     ValueNotifier<List<ControllerInfo>>(<ControllerInfo>[]);
 
-/// Every controller keeps its own cached settings under its own key prefix.
 String settingsKeyPrefix(String controllerId) => 'v3_${controllerId}_';
+
+bool controllerNameExists(String name, {String? excludeId}) {
+  final target = name.trim().toLowerCase();
+  if (target.isEmpty) return false;
+  return controllerStore.value.any(
+    (c) => c.id != excludeId && c.name.trim().toLowerCase() == target,
+  );
+}
 
 Future<void> loadControllers() async {
   try {
@@ -47,13 +67,16 @@ Future<void> loadControllers() async {
       return;
     }
 
-    final decoded = jsonDecode(raw) as List<dynamic>;
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return;
+
     final list = <ControllerInfo>[];
     bool migratedLegacyPlaintext = false;
 
     for (final entry in decoded) {
-      final map = Map<String, dynamic>.from(entry as Map);
-      final info = ControllerInfo.fromJson(map);
+      if (entry is! Map) continue;
+      final info = ControllerInfo.fromJson(Map<String, dynamic>.from(entry));
+      if (info.id.isEmpty) continue;
       final legacyCode = info.code.trim();
 
       String? storedCode;
@@ -66,7 +89,10 @@ Future<void> loadControllers() async {
       if (legacyCode.isNotEmpty) {
         if (storedCode == null || storedCode.isEmpty) {
           try {
-            await _secureStorage.write(key: _codeKey(info.id), value: legacyCode);
+            await _secureStorage.write(
+              key: _codeKey(info.id),
+              value: legacyCode,
+            );
             storedCode = legacyCode;
           } catch (_) {
             storedCode = legacyCode;
@@ -75,8 +101,7 @@ Future<void> loadControllers() async {
         migratedLegacyPlaintext = true;
       }
 
-      info.code = (storedCode ?? '').trim();
-      list.add(info);
+      list.add(info.copyWith(code: (storedCode ?? '').trim()));
     }
 
     controllerStore.value = list;
@@ -85,7 +110,7 @@ Future<void> loadControllers() async {
       await _saveControllersMetadata();
     }
   } catch (_) {
-    controllerStore.value = <ControllerInfo>[];
+    // Preserve existing state if transient read error happens
   }
 }
 
@@ -96,9 +121,7 @@ Future<void> _saveControllersMetadata() async {
       controllerStore.value.map((c) => c.toJson()).toList(),
     );
     await prefs.setString(_kControllersKey, text);
-  } catch (_) {
-    // If saving fails, the list still works until the app is closed.
-  }
+  } catch (_) {}
 }
 
 Future<ControllerInfo> addController(String name, String code) async {
@@ -121,21 +144,48 @@ Future<ControllerInfo> addController(String name, String code) async {
 Future<void> renameController(String id, String newName) async {
   controllerStore.value = [
     for (final c in controllerStore.value)
-      if (c.id == id)
-        ControllerInfo(id: c.id, name: newName.trim(), code: c.code)
-      else
-        c,
+      if (c.id == id) c.copyWith(name: newName.trim()) else c,
   ];
   await _saveControllersMetadata();
 }
 
+Future<bool> updateControllerCode(String id, String newCode) async {
+  final trimmed = newCode.trim();
+  bool persisted = true;
+  try {
+    if (trimmed.isEmpty) {
+      await _secureStorage.delete(key: _codeKey(id));
+    } else {
+      await _secureStorage.write(key: _codeKey(id), value: trimmed);
+    }
+  } catch (_) {
+    persisted = false;
+  }
+
+  controllerStore.value = [
+    for (final c in controllerStore.value)
+      if (c.id == id) c.copyWith(code: trimmed) else c,
+  ];
+  return persisted;
+}
+
 Future<void> deleteController(String id) async {
+  ControllerInfo? target;
+  for (final c in controllerStore.value) {
+    if (c.id == id) {
+      target = c;
+      break;
+    }
+  }
+
   controllerStore.value =
       controllerStore.value.where((c) => c.id != id).toList();
   await _saveControllersMetadata();
+
   try {
     await _secureStorage.delete(key: _codeKey(id));
   } catch (_) {}
+
   try {
     final prefs = await SharedPreferences.getInstance();
     final prefix = settingsKeyPrefix(id);
@@ -144,7 +194,10 @@ Future<void> deleteController(String id) async {
         await prefs.remove(key);
       }
     }
-  } catch (_) {
-    // Nothing else to clean up.
-  }
+  } catch (_) {}
+
+  await DgHistoryStore.deleteAllForController(
+    id,
+    legacyName: target?.name,
+  );
 }
