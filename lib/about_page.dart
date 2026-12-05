@@ -2,339 +2,350 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'app_theme.dart';
 import 'app_updater.dart';
 
-const String _kAboutLogo = 'file_000000003ec48208af56d581a069948c.png';
-
 class AboutPage extends StatelessWidget {
-  const AboutPage({super.key});
+  final bool showAppBar;
 
-  static const orange = Color(0xFFFF9800);
-  static const cyan = Color(0xFF10B8D0);
-  static const green = Color(0xFF25D366);
-  static const panel = Color(0xFF1B2D42);
-  static const muted = Color(0xFF9FB0C2);
+  const AboutPage({super.key, this.showAppBar = true});
 
   static const String companyName = 'ZYVOLT ELECTRICAL';
-  static const String supportName = 'SOUVIK MOHANTA';
+  static const String supportName = 'Souvik Mohanta';
   static const String supportPhone = '8250536952';
   static const String supportWhatsapp = '918250536952';
   static const String supportEmail = 'svkytg@gmail.com';
 
-  void _snack(BuildContext context, String text) {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.clearSnackBars();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          text,
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        backgroundColor: panel,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
-    );
-  }
-
   void _copy(BuildContext context, String label, String value) {
     Clipboard.setData(ClipboardData(text: value));
-    _snack(context, '$label copied');
+    showAppSnack(context, '$label copied to clipboard');
   }
 
   Future<void> _callSupport(BuildContext context) async {
     final uri = Uri(scheme: 'tel', path: '+91$supportPhone');
-    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok && context.mounted) {
-      _copy(context, 'Phone', supportPhone);
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && context.mounted) {
+        _copy(context, 'Phone number', supportPhone);
+      }
+    } catch (_) {
+      if (context.mounted) {
+        _copy(context, 'Phone number', supportPhone);
+      }
     }
   }
 
   Future<void> _whatsappSupport(BuildContext context) async {
     final msg = Uri.encodeComponent(
-      'Hello ZYVOLT Support, I need help with my ZYVOLT DG Controller (App v${AppUpdater.currentVersion}).',
+      'Hello ZYVOLT Support, I need assistance with my ZYVOLT DG Controller (App v${AppUpdater.currentVersion}).',
     );
     final uri = Uri.parse('https://wa.me/$supportWhatsapp?text=$msg');
-    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok && context.mounted) {
-      _snack(context, 'Could not open WhatsApp');
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && context.mounted) {
+        showAppSnack(context, 'Could not open WhatsApp', isError: true);
+      }
+    } catch (_) {
+      if (context.mounted) {
+        showAppSnack(context, 'Could not open WhatsApp', isError: true);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'ABOUT',
-          style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 2),
-        ),
-        backgroundColor: const Color(0xFF0F1B29),
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 22, 18, 24),
-          children: [
-            _FadeSlideIn(
-              delayMs: 0,
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.all(4),
+    final p = context.pal;
+
+    final body = SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        children: [
+          if (!showAppBar) ...[
+            Text(
+              'About & Preferences',
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.border),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: orange.withOpacity(.45),
-                      width: 2,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: orange.withOpacity(.18),
-                        blurRadius: 22,
-                        spreadRadius: 2,
+                    color: p.surfaceAlt,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: p.borderStrong),
+                  ),
+                  child: const ZyvoltLogoMark(size: 56, radius: 9),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        companyName,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'DG Control System',
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.surfaceAlt,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: p.borderStrong),
+                        ),
+                        child: Text(
+                          'Version ${AppUpdater.currentVersion} (Build ${AppUpdater.currentBuild})',
+                          style: kTabularStyle.copyWith(
+                            color: p.textSecondary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                  child: ClipOval(
-                    child: Image.asset(
-                      _kAboutLogo,
-                      width: 120,
-                      height: 120,
-                      fit: BoxFit.cover,
-                      cacheWidth: 300,
-                      errorBuilder: (context, error, stack) => Container(
-                        width: 120,
-                        height: 120,
-                        color: panel,
-                        child: const Icon(Icons.bolt, color: orange, size: 60),
-                      ),
-                    ),
-                  ),
                 ),
-              ),
+              ],
             ),
-            const SizedBox(height: 18),
-            _FadeSlideIn(
-              delayMs: 80,
-              child: Column(
-                children: [
-                  const Text(
-                    companyName,
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 2.5,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'DG CONTROL SYSTEM',
-                    style: TextStyle(
-                      color: muted,
-                      fontSize: 11,
-                      letterSpacing: 2.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: orange.withOpacity(.12),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: orange.withOpacity(.5)),
-                    ),
-                    child: const Text(
-                      'VERSION ${AppUpdater.currentVersion}',
-                      style: TextStyle(
-                        color: orange,
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1.5,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+          ),
+          const SizedBox(height: 14),
+          _sectionLabel(p, 'DISPLAY APPEARANCE'),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.border),
             ),
-            const SizedBox(height: 24),
-            _FadeSlideIn(
-              delayMs: 140,
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: panel,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: cyan.withOpacity(.30)),
-                ),
-                child: Column(
+            child: AnimatedBuilder(
+              animation: AppThemeController.instance,
+              builder: (context, _) {
+                final mode = AppThemeController.instance.mode;
+                return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.support_agent, color: cyan, size: 20),
-                        SizedBox(width: 9),
-                        Text(
-                          'SUPPORT',
-                          style: TextStyle(
-                            color: muted,
-                            fontSize: 11,
-                            letterSpacing: 1.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    const Text(
-                      supportName,
+                    Text(
+                      'Switch between dark control-room theme and high-contrast daylight theme.',
                       style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1,
+                        color: p.textMuted,
+                        fontSize: 12,
+                        height: 1.35,
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    _contactRow(
-                      context,
-                      Icons.phone_outlined,
-                      'Phone',
-                      supportPhone,
-                    ),
-                    _contactRow(
-                      context,
-                      Icons.email_outlined,
-                      'Email',
-                      supportEmail,
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: orange,
-                              side: BorderSide(color: orange.withOpacity(.6)),
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            onPressed: () => _callSupport(context),
-                            icon: const Icon(Icons.call, size: 18),
-                            label: const Text(
-                              'CALL',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1,
-                              ),
-                            ),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<ThemeMode>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(
+                            value: ThemeMode.dark,
+                            icon: Icon(Icons.dark_mode_outlined, size: 16),
+                            label: Text('Dark'),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: green,
-                              foregroundColor: Colors.black,
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            onPressed: () => _whatsappSupport(context),
-                            icon: const Icon(Icons.chat_rounded, size: 18),
-                            label: const Text(
-                              'WHATSAPP',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.8,
-                              ),
-                            ),
+                          ButtonSegment(
+                            value: ThemeMode.light,
+                            icon: Icon(Icons.light_mode_outlined, size: 16),
+                            label: Text('Light'),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            _FadeSlideIn(
-              delayMs: 200,
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: panel,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: orange.withOpacity(.28)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.system_update, color: orange, size: 22),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'APP UPDATES',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1,
-                            ),
-                          ),
-                          SizedBox(height: 2),
-                          Text(
-                            'Check for latest ZYVOLT release',
-                            style: TextStyle(color: muted, fontSize: 11.5),
+                          ButtonSegment(
+                            value: ThemeMode.system,
+                            icon: Icon(Icons.brightness_auto_outlined, size: 16),
+                            label: Text('Auto'),
                           ),
                         ],
+                        selected: {mode},
+                        onSelectionChanged: (s) {
+                          AppThemeController.instance.setMode(s.first);
+                        },
                       ),
                     ),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: orange,
-                        foregroundColor: Colors.black,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      onPressed: () => AppUpdater.checkManual(context),
-                      child: const Text(
-                        'CHECK',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0.8,
-                        ),
+                  ],
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 14),
+          _sectionLabel(p, 'TECHNICAL SUPPORT'),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.support_agent_outlined,
+                        color: p.accent, size: 20),
+                    const SizedBox(width: 8),
+                    Text(
+                      supportName,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ],
                 ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            const Center(
-              child: Text(
-                'ZYVOLT ELECTRICAL',
-                style: TextStyle(
-                  color: Color(0xFF6F8296),
-                  fontSize: 10,
-                  letterSpacing: 1.5,
+                const SizedBox(height: 10),
+                const Divider(),
+                _contactRow(
+                  context,
+                  p,
+                  Icons.phone_outlined,
+                  'Phone',
+                  '+91 $supportPhone',
+                  supportPhone,
                 ),
+                const Divider(),
+                _contactRow(
+                  context,
+                  p,
+                  Icons.mail_outline_rounded,
+                  'Email',
+                  supportEmail,
+                  supportEmail,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _callSupport(context),
+                        icon: const Icon(Icons.call_outlined, size: 17),
+                        label: const Text('Call'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: p.whatsapp,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () => _whatsappSupport(context),
+                        icon: const Icon(Icons.chat_bubble_outline, size: 17),
+                        label: const Text('WhatsApp'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          _sectionLabel(p, 'SOFTWARE'),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.border),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.system_update_outlined, color: p.accent, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'App Updates',
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Check GitHub releases for latest APK',
+                        style: TextStyle(color: p.textMuted, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: () => AppUpdater.checkManual(context),
+                  child: const Text('Check'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          Center(
+            child: Text(
+              companyName,
+              style: TextStyle(
+                color: p.textMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 1.0,
               ),
             ),
-          ],
+          ),
+        ],
+      ),
+    );
+
+    if (!showAppBar) return body;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('About')),
+      body: body,
+    );
+  }
+
+  Widget _sectionLabel(AppPalette p, String text) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 2),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: p.textMuted,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.9,
         ),
       ),
     );
@@ -342,73 +353,48 @@ class AboutPage extends StatelessWidget {
 
   Widget _contactRow(
     BuildContext context,
+    AppPalette p,
     IconData icon,
     String label,
-    String value,
+    String displayValue,
+    String copyValue,
   ) {
     return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () => _copy(context, label, value),
+      onTap: () => _copy(context, label, copyValue),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9),
+        padding: const EdgeInsets.symmetric(vertical: 11),
         child: Row(
           children: [
-            Icon(icon, color: orange, size: 20),
+            Icon(icon, color: p.textMuted, size: 18),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    label.toUpperCase(),
-                    style: const TextStyle(
-                      color: muted,
-                      fontSize: 9,
-                      letterSpacing: 1.2,
-                      fontWeight: FontWeight.bold,
+                    label,
+                    style: TextStyle(
+                      color: p.textMuted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 1),
                   Text(
-                    value,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
+                    displayValue,
+                    style: kTabularStyle.copyWith(
+                      color: p.textPrimary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ],
               ),
             ),
-            const Icon(Icons.copy, color: muted, size: 16),
+            Icon(Icons.copy_outlined, color: p.textMuted, size: 16),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _FadeSlideIn extends StatelessWidget {
-  final int delayMs;
-  final Widget child;
-
-  const _FadeSlideIn({required this.delayMs, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: 1),
-      duration: Duration(milliseconds: 360 + delayMs),
-      curve: Curves.easeOutCubic,
-      builder: (context, v, c) {
-        return Opacity(
-          opacity: v,
-          child: Transform.translate(
-            offset: Offset(0, 14 * (1 - v)),
-            child: c,
-          ),
-        );
-      },
-      child: child,
     );
   }
 }
