@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'about_page.dart';
+import 'app_theme.dart';
 import 'ble_link.dart';
 import 'controllers.dart';
 import 'dg_history.dart';
@@ -19,20 +20,37 @@ class FaultType {
 
 const List<FaultType> kFaultTypes = [
   FaultType('CRANK FAIL', 'All crank attempts used, DG did not start'),
-  FaultType('DG STOP FAIL', 'Stop command given, DG still running'),
-  FaultType('DG NO VOLTAGE', 'DG running but no voltage sensed'),
-  FaultType('DG TRIP', 'DG stopped by itself while running'),
-  FaultType('DG LOW VOLTAGE', 'DG voltage below the safe limit'),
-  FaultType('DG HIGH VOLTAGE', 'DG voltage above the safe limit'),
+  FaultType('DG TRIP', 'DG stopped unexpectedly while running'),
+  FaultType('MAINS SENSOR OPEN', 'Mains voltage sensor disconnected or open'),
+  FaultType('DG SENSOR OPEN', 'DG voltage sensor disconnected or open'),
+  FaultType('DG STOP FAIL', 'Stop command issued, DG still running'),
+  FaultType('DG NO VOLTAGE', 'DG running with no output voltage sensed'),
+  FaultType('DG LOW VOLTAGE', 'DG voltage below safe operating limit'),
+  FaultType('DG HIGH VOLTAGE', 'DG voltage above safe operating limit'),
   FaultType('MAINS FAIL', 'Mains supply is not present', warning: true),
-  FaultType('MAINS VOLTAGE LOW', 'Mains voltage below the set limit', warning: true),
-  FaultType('MAINS VOLTAGE HIGH', 'Mains voltage above the set limit', warning: true),
+  FaultType(
+    'MAINS VOLTAGE LOW',
+    'Mains voltage below safe limit',
+    warning: true,
+  ),
+  FaultType(
+    'MAINS VOLTAGE HIGH',
+    'Mains voltage above safe limit',
+    warning: true,
+  ),
 ];
+
+FaultType? faultTypeByName(String name) {
+  for (final f in kFaultTypes) {
+    if (f.name == name) return f;
+  }
+  return null;
+}
 
 class FaultEntry {
   final FaultType type;
   final DateTime at;
-  FaultEntry(this.type, this.at);
+  const FaultEntry(this.type, this.at);
 }
 
 class HistoryItem {
@@ -74,6 +92,8 @@ String formatTime(DateTime d) =>
     '${_two(d.day)}-${_two(d.month)}-${d.year} ${_two(d.hour)}:${_two(d.minute)}:${_two(d.second)}';
 
 final Map<String, ValueNotifier<List<FaultEntry>>> _faultStores = {};
+final Map<String, ValueNotifier<List<HistoryItem>>> _historyStores = {};
+final Map<String, Future<void>> _historyLoads = {};
 
 ValueNotifier<List<FaultEntry>> faultStoreFor(String controllerId) {
   return _faultStores.putIfAbsent(
@@ -82,8 +102,6 @@ ValueNotifier<List<FaultEntry>> faultStoreFor(String controllerId) {
   );
 }
 
-final Map<String, ValueNotifier<List<HistoryItem>>> _historyStores = {};
-
 ValueNotifier<List<HistoryItem>> historyStoreFor(String controllerId) {
   return _historyStores.putIfAbsent(
     controllerId,
@@ -91,10 +109,14 @@ ValueNotifier<List<HistoryItem>> historyStoreFor(String controllerId) {
   );
 }
 
+void disposeFaultStoresFor(String controllerId) {
+  _faultStores.remove(controllerId)?.dispose();
+  _historyStores.remove(controllerId)?.dispose();
+  _historyLoads.remove(controllerId);
+}
+
 String _historyKey(String controllerId) =>
     '${settingsKeyPrefix(controllerId)}history';
-
-final Map<String, Future<void>> _historyLoads = {};
 
 Future<void> ensureHistoryLoaded(String controllerId) {
   return _historyLoads.putIfAbsent(
@@ -110,7 +132,8 @@ Future<void> _loadHistory(String controllerId) async {
     if (raw == null || raw.isEmpty) return;
     final decoded = jsonDecode(raw) as List<dynamic>;
     historyStoreFor(controllerId).value = decoded
-        .map((e) => HistoryItem.fromJson(Map<String, dynamic>.from(e as Map)))
+        .whereType<Map>()
+        .map((e) => HistoryItem.fromJson(Map<String, dynamic>.from(e)))
         .toList();
   } catch (_) {}
 }
@@ -132,11 +155,15 @@ Future<void> _saveHistory(String controllerId) async {
 
 Future<void> reportFault(String controllerId, FaultType type) async {
   await ensureHistoryLoaded(controllerId);
-  final now = DateTime.now();
   final store = faultStoreFor(controllerId);
-  if (!store.value.any((f) => f.type.name == type.name)) {
-    store.value = [FaultEntry(type, now), ...store.value];
+
+  // Prevent duplicate active entries & duplicate history spam
+  if (store.value.any((f) => f.type.name == type.name)) {
+    return;
   }
+
+  final now = DateTime.now();
+  store.value = [FaultEntry(type, now), ...store.value];
 
   final hist = historyStoreFor(controllerId);
   var list = [HistoryItem(type.name, type.warning, now), ...hist.value];
@@ -145,6 +172,12 @@ Future<void> reportFault(String controllerId, FaultType type) async {
   }
   hist.value = list;
   await _saveHistory(controllerId);
+}
+
+void clearActiveFault(String controllerId, String faultName) {
+  final store = faultStoreFor(controllerId);
+  if (!store.value.any((f) => f.type.name == faultName)) return;
+  store.value = store.value.where((f) => f.type.name != faultName).toList();
 }
 
 Future<void> acknowledgeAlarms(String controllerId) async {
@@ -190,63 +223,69 @@ class FaultsPage extends StatefulWidget {
 }
 
 class _FaultsPageState extends State<FaultsPage> {
-  static const orange = Color(0xFFFF9800);
-  static const cyan = Color(0xFF10B8D0);
-  static const green = Color(0xFF25D366);
-  static const panel = Color(0xFF1B2D42);
-  static const muted = Color(0xFF9FB0C2);
-  static const red = Color(0xFFFF5964);
-  static const amber = Color(0xFFFFC857);
+  int _logTab = 0; // 0 = Fault History, 1 = Activity Log
 
-  int _logTab = 0; // 0 = Fault History, 1 = DG Event Log
-  List<DgEvent> _events = const [];
-
-  ValueNotifier<List<FaultEntry>> get store =>
+  ValueNotifier<List<FaultEntry>> get _store =>
       faultStoreFor(widget.controllerId);
-  ValueNotifier<List<HistoryItem>> get history =>
+  ValueNotifier<List<HistoryItem>> get _history =>
       historyStoreFor(widget.controllerId);
+  ValueNotifier<List<DgEvent>> get _eventsNotifier =>
+      DgHistoryStore.eventsNotifierFor(widget.controllerId);
 
   @override
   void initState() {
     super.initState();
     ensureHistoryLoaded(widget.controllerId);
-    _loadEvents();
-  }
-
-  Future<void> _loadEvents() async {
-    final list = await DgHistoryStore.loadEvents(widget.controllerId);
-    if (mounted) {
-      setState(() => _events = list);
-    }
+    DgHistoryStore.loadEvents(
+      widget.controllerId,
+      legacyName: widget.controllerName,
+    );
   }
 
   Future<void> _acknowledge() async {
-    await acknowledgeAlarms(widget.controllerId);
-    if (widget.ble != null && widget.ble!.connected) {
-      final ok = await widget.ble!.sendCommand('FAULT:CLEAR');
+    final ble = widget.ble;
+    if (ble != null && ble.isReadyForControl) {
+      final ok = await ble.sendCommand('FAULT:CLEAR');
+      if (!ok) {
+        if (mounted) {
+          showAppSnack(
+            context,
+            'Controller did not accept clear command',
+            isError: true,
+          );
+        }
+        return;
+      }
+      await acknowledgeAlarms(widget.controllerId);
       await DgHistoryStore.addEvent(
         widget.controllerId,
         category: 'SYS',
         title: 'Alarms Acknowledged',
-        detail: ok ? 'Sent to controller' : 'Cleared on phone only',
+        detail: 'Cleared on controller',
       );
-      await _loadEvents();
-      if (mounted) {
-        _snack(ok ? 'Alarms cleared' : 'Cleared on phone (command failed)');
-      }
+      if (mounted) showAppSnack(context, 'Alarms cleared on controller');
       return;
     }
-    if (mounted) _snack('Alarms acknowledged');
+
+    await acknowledgeAlarms(widget.controllerId);
+    await DgHistoryStore.addEvent(
+      widget.controllerId,
+      category: 'SYS',
+      title: 'Alarms Acknowledged',
+      detail: 'Cleared locally (controller offline)',
+    );
+    if (mounted) {
+      showAppSnack(context, 'Cleared locally (connect unit to reset hardware)');
+    }
   }
 
   Future<void> _clearSelectedLog() async {
     if (_logTab == 0) {
       await clearHistory(widget.controllerId);
-      if (mounted) _snack('Fault history cleared');
+      if (mounted) showAppSnack(context, 'Fault history cleared');
     } else {
       await DgHistoryStore.clearEvents(widget.controllerId);
-      await _loadEvents();
-      if (mounted) _snack('Event log cleared');
+      if (mounted) showAppSnack(context, 'Activity log cleared');
     }
   }
 
@@ -254,12 +293,19 @@ class _FaultsPageState extends State<FaultsPage> {
     List<FaultEntry> activeFaults,
     List<HistoryItem> recentHistory,
   ) async {
+    final ble = widget.ble;
     final buf = StringBuffer()
       ..writeln('ZYVOLT DG Support Request')
       ..writeln('Controller: ${widget.controllerName}')
       ..writeln(
-        'BLE Status: ${(widget.ble?.connected ?? false) ? 'Connected' : 'Offline'}',
+        'Link Status: ${(ble?.connected ?? false) ? 'Connected' : 'Offline'}',
       );
+
+    if (ble != null && ble.hasTelemetry) {
+      buf.writeln(
+        'Telemetry: Mode=${ble.mode}, Engine=${ble.engineState}, Load=${ble.loadSource}, Mains=${ble.mainsVolt}V, DG=${ble.dgVolt}V',
+      );
+    }
 
     if (activeFaults.isNotEmpty) {
       buf.writeln('Active Faults:');
@@ -268,7 +314,7 @@ class _FaultsPageState extends State<FaultsPage> {
       }
     } else if (recentHistory.isNotEmpty) {
       final last = recentHistory.first;
-      buf.writeln('Last Fault: ${last.name} (${formatTime(last.at)})');
+      buf.writeln('Last Recorded Fault: ${last.name} (${formatTime(last.at)})');
     } else {
       buf.writeln('Active Faults: None');
     }
@@ -276,253 +322,214 @@ class _FaultsPageState extends State<FaultsPage> {
     final uri = Uri.parse(
       'https://wa.me/${AboutPage.supportWhatsapp}?text=${Uri.encodeComponent(buf.toString())}',
     );
-    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok && mounted) {
-      _snack('Could not open WhatsApp');
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) {
+        showAppSnack(context, 'Could not open WhatsApp', isError: true);
+      }
+    } catch (_) {
+      if (mounted) {
+        showAppSnack(context, 'Could not open WhatsApp', isError: true);
+      }
     }
-  }
-
-  void _snack(String text) {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.clearSnackBars();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          text,
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        backgroundColor: panel,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool linkOn = widget.ble?.connected ?? false;
+    final p = context.pal;
+    final listenables = <Listenable>[
+      _store,
+      _history,
+      _eventsNotifier,
+      if (widget.ble != null) widget.ble!,
+    ];
+
     return AnimatedBuilder(
-      animation: Listenable.merge([store, history]),
+      animation: Listenable.merge(listenables),
       builder: (context, _) {
-        final faults = store.value;
-        final items = history.value;
+        final bool linkOn = widget.ble?.isReadyForControl ?? false;
+        final int hwFaultCode = widget.ble?.faultCode ?? 0;
+        final faults = _store.value;
+        final items = _history.value;
+        final events = _eventsNotifier.value;
         final alarmList = faults.where((f) => !f.type.warning).toList();
         final warningList = faults.where((f) => f.type.warning).toList();
         final ordered = [...alarmList, ...warningList];
 
         return SafeArea(
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
             children: [
-              const Text(
-                'FAULTS & LOGS',
-                style: TextStyle(
-                  fontSize: 21,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 2,
-                ),
-              ),
-              const SizedBox(height: 4),
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      widget.controllerName,
-                      style: const TextStyle(
-                        color: orange,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.2,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Faults & Diagnostics',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          widget.controllerName,
+                          style: TextStyle(
+                            color: p.textMuted,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
+                      horizontal: 9,
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: (linkOn ? cyan : muted).withOpacity(.12),
-                      borderRadius: BorderRadius.circular(10),
+                      color: (linkOn ? p.ok : p.textMuted).withAlpha(24),
+                      borderRadius: BorderRadius.circular(6),
                       border: Border.all(
-                        color: (linkOn ? cyan : muted).withOpacity(.35),
+                        color: (linkOn ? p.ok : p.borderStrong),
                       ),
                     ),
                     child: Text(
                       linkOn ? 'LIVE' : 'OFFLINE',
                       style: TextStyle(
-                        color: linkOn ? cyan : muted,
-                        fontSize: 10,
+                        color: linkOn ? p.ok : p.textMuted,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: 1.1,
+                        letterSpacing: 0.7,
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               Row(
                 children: [
-                  Expanded(child: _countCard('ALARMS', alarmList.length, red)),
-                  const SizedBox(width: 12),
                   Expanded(
-                    child: _countCard('WARNINGS', warningList.length, amber),
+                    child: _countCard(p, 'Alarms', alarmList.length, p.danger),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _countCard(
+                      p,
+                      'Warnings',
+                      warningList.length,
+                      p.warning,
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-              _HoldFillButton(
-                label: 'ACKNOWLEDGE ALARMS',
-                icon: Icons.check_circle_outline,
-                color: red,
-                enabled: alarmList.isNotEmpty ||
-                    (linkOn && (widget.ble?.faultCode ?? 0) != 0),
+              const SizedBox(height: 12),
+              HoldConfirmButton(
+                label: 'Acknowledge Alarms',
+                subtitle: 'Hold 1 sec to reset',
+                icon: Icons.check_circle_outline_rounded,
+                color: p.danger,
+                enabled: alarmList.isNotEmpty || (linkOn && hwFaultCode != 0),
                 onConfirmed: _acknowledge,
-                onShortPress: () => _snack('Hold for 1 second'),
+                onShortPress: () => showAppSnack(context, 'Hold for 1 second'),
               ),
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: green,
-                    side: BorderSide(color: green.withOpacity(.55)),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
+                    foregroundColor: p.whatsapp,
+                    side: BorderSide(color: p.whatsapp.withAlpha(140)),
                   ),
                   onPressed: () => _reportOnWhatsapp(ordered, items),
-                  icon: const Icon(Icons.chat_rounded, size: 18),
-                  label: const Text(
-                    'REPORT FAULT ON WHATSAPP',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
-                      fontSize: 12.5,
-                    ),
-                  ),
+                  icon: const Icon(Icons.chat_bubble_outline, size: 17),
+                  label: const Text('Send Diagnostics on WhatsApp'),
                 ),
               ),
-              const SizedBox(height: 14),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOutCubic,
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 240),
-                  child: faults.isEmpty
-                      ? Container(
-                          key: const ValueKey('no_faults'),
-                          padding: const EdgeInsets.all(18),
-                          decoration: BoxDecoration(
-                            color: panel,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: Colors.white.withOpacity(.06),
-                            ),
-                          ),
-                          child: const Row(
-                            children: [
-                              Icon(Icons.check_circle_outline, color: cyan),
-                              SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  'No active faults.',
-                                  style: TextStyle(color: muted, fontSize: 13),
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      : Column(
-                          key: ValueKey('faults_${ordered.length}'),
-                          children: [
-                            for (int i = 0; i < ordered.length; i++)
-                              _faultTile(ordered[i], i),
-                          ],
-                        ),
+              const SizedBox(height: 16),
+              Text(
+                'ACTIVE STATUS',
+                style: TextStyle(
+                  color: p.textMuted,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.9,
                 ),
               ),
-              const SizedBox(height: 22),
-              Row(
-                children: [
-                  Expanded(
-                    child: _logTabButton(
-                      title: 'FAULT HISTORY (${items.length})',
-                      selected: _logTab == 0,
-                      onTap: () => setState(() => _logTab = 0),
-                    ),
+              const SizedBox(height: 8),
+              if (ordered.isEmpty)
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: p.border),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _logTabButton(
-                      title: 'DG EVENTS (${_events.length})',
-                      selected: _logTab == 1,
-                      onTap: () {
-                        setState(() => _logTab = 1);
-                        _loadEvents();
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              _HoldFillButton(
-                label: _logTab == 0 ? 'CLEAR FAULT HISTORY' : 'CLEAR EVENT LOG',
-                icon: Icons.delete_sweep_outlined,
-                color: orange,
-                enabled: _logTab == 0 ? items.isNotEmpty : _events.isNotEmpty,
-                onConfirmed: _clearSelectedLog,
-                onShortPress: () => _snack('Hold for 1 second'),
-              ),
-              const SizedBox(height: 12),
-              if (_logTab == 0)
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 240),
-                  child: items.isEmpty
-                      ? const Align(
-                          key: ValueKey('no_history'),
-                          alignment: Alignment.centerLeft,
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(vertical: 8),
-                            child: Text(
-                              'No fault history yet.',
-                              style: TextStyle(color: muted, fontSize: 12),
-                            ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.check_circle_outline_rounded,
+                          color: p.ok, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'No active alarms or warnings.',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
                           ),
-                        )
-                      : Column(
-                          key: ValueKey('hist_${items.length}'),
-                          children: [
-                            for (final h in items) _historyTile(h),
-                          ],
                         ),
+                      ),
+                    ],
+                  ),
                 )
               else
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 240),
-                  child: _events.isEmpty
-                      ? const Align(
-                          key: ValueKey('no_events'),
-                          alignment: Alignment.centerLeft,
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(vertical: 8),
-                            child: Text(
-                              'No DG activity events recorded yet.',
-                              style: TextStyle(color: muted, fontSize: 12),
-                            ),
-                          ),
-                        )
-                      : Column(
-                          key: ValueKey('events_${_events.length}'),
-                          children: [
-                            for (final e in _events) _eventTile(e),
-                          ],
-                        ),
+                for (final f in ordered) _faultTile(p, f),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<int>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: 0,
+                      label: Text('Faults (${items.length})'),
+                    ),
+                    ButtonSegment(
+                      value: 1,
+                      label: Text('Activity (${events.length})'),
+                    ),
+                  ],
+                  selected: {_logTab},
+                  onSelectionChanged: (s) => setState(() => _logTab = s.first),
                 ),
+              ),
+              const SizedBox(height: 10),
+              HoldConfirmButton(
+                label: _logTab == 0 ? 'Clear Fault History' : 'Clear Activity Log',
+                subtitle: 'Hold 1 sec',
+                icon: Icons.delete_sweep_outlined,
+                color: p.accent,
+                enabled: _logTab == 0 ? items.isNotEmpty : events.isNotEmpty,
+                onConfirmed: _clearSelectedLog,
+                onShortPress: () => showAppSnack(context, 'Hold for 1 second'),
+              ),
+              const SizedBox(height: 12),
+              if (_logTab == 0) ...[
+                if (items.isEmpty)
+                  _emptyLogHint(p, 'No fault history recorded yet.')
+                else
+                  for (final h in items) _historyTile(p, h),
+              ] else ...[
+                if (events.isEmpty)
+                  _emptyLogHint(p, 'No generator activity events recorded yet.')
+                else
+                  for (final e in events) _eventTile(p, e),
+              ],
             ],
           ),
         );
@@ -530,102 +537,58 @@ class _FaultsPageState extends State<FaultsPage> {
     );
   }
 
-  Widget _logTabButton({
-    required String title,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-        decoration: BoxDecoration(
-          color: selected ? orange.withOpacity(.16) : panel,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: selected
-                ? orange.withOpacity(.65)
-                : Colors.white.withOpacity(.08),
-          ),
-        ),
-        child: Center(
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: selected ? orange : muted,
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.7,
-            ),
-          ),
-        ),
+  Widget _emptyLogHint(AppPalette p, String text) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Text(
+        text,
+        style: TextStyle(color: p.textMuted, fontSize: 12.5),
       ),
     );
   }
 
-  Widget _eventTile(DgEvent e) {
-    Color color;
-    IconData icon;
-    switch (e.category) {
-      case 'FAULT':
-        color = red;
-        icon = Icons.warning_amber_rounded;
-        break;
-      case 'DG':
-        color = green;
-        icon = Icons.power_settings_new;
-        break;
-      case 'MAINS':
-        color = cyan;
-        icon = Icons.bolt;
-        break;
-      case 'MODE':
-        color = orange;
-        icon = Icons.tune;
-        break;
-      default:
-        color = muted;
-        icon = Icons.info_outline;
-    }
-
+  Widget _countCard(AppPalette p, String label, int count, Color color) {
+    final active = count > 0;
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withOpacity(.28)),
+        color: p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: active ? color.withAlpha(150) : p.border,
+        ),
       ),
       child: Row(
         children: [
-          Icon(icon, color: color, size: 20),
-          const SizedBox(width: 10),
+          Container(
+            width: 3,
+            height: 28,
+            decoration: BoxDecoration(
+              color: active ? color : p.borderStrong,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  e.title,
+                  label,
                   style: TextStyle(
-                    color: color,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 13,
+                    color: p.textMuted,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                if (e.detail.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    e.detail,
-                    style: const TextStyle(color: Colors.white, fontSize: 11.5),
-                  ),
-                ],
                 const SizedBox(height: 2),
                 Text(
-                  e.formattedTime,
-                  style: const TextStyle(color: muted, fontSize: 11),
+                  '$count',
+                  style: kTabularStyle.copyWith(
+                    color: active ? color : p.textPrimary,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ],
             ),
@@ -635,131 +598,80 @@ class _FaultsPageState extends State<FaultsPage> {
     );
   }
 
-  Widget _countCard(String title, int count, Color color) {
-    final bool active = count > 0;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
-      padding: const EdgeInsets.all(14),
+  Widget _faultTile(AppPalette p, FaultEntry f) {
+    final color = f.type.warning ? p.warning : p.danger;
+    final icon = f.type.warning
+        ? Icons.info_outline_rounded
+        : Icons.warning_amber_rounded;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: color.withOpacity(active ? .12 : .07),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.withOpacity(active ? .55 : .28)),
-        boxShadow: active
-            ? [
-                BoxShadow(
-                  color: color.withOpacity(.14),
-                  blurRadius: 12,
-                ),
-              ]
-            : const [],
+        color: p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withAlpha(140)),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TweenAnimationBuilder<int>(
-            tween: IntTween(begin: 0, end: count),
-            duration: const Duration(milliseconds: 300),
-            builder: (context, val, _) => Text(
-              '$val',
-              style: TextStyle(
-                color: color,
-                fontSize: 26,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              title,
-              style: const TextStyle(
-                color: muted,
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1.2,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  f.type.name,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  f.type.meaning,
+                  style: TextStyle(color: p.textPrimary, fontSize: 12.5),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  formatTime(f.at),
+                  style: kTabularStyle.copyWith(
+                    color: p.textMuted,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
             ),
           ),
-          if (active) _PulseAlertDot(color: color),
         ],
       ),
     );
   }
 
-  Widget _faultTile(FaultEntry f, int index) {
-    final Color color = f.type.warning ? amber : red;
-    final IconData icon =
-        f.type.warning ? Icons.info_outline : Icons.warning_amber_rounded;
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: 1),
-      duration: Duration(milliseconds: 220 + (index * 50).clamp(0, 250)),
-      curve: Curves.easeOutCubic,
-      builder: (context, v, child) {
-        return Opacity(
-          opacity: v,
-          child: Transform.translate(
-            offset: Offset(0, 10 * (1 - v)),
-            child: child,
-          ),
-        );
-      },
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: color.withOpacity(.08),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: color.withOpacity(.38)),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: color),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    f.type.name,
-                    style: TextStyle(
-                      color: color,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    f.type.meaning,
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    formatTime(f.at),
-                    style: const TextStyle(color: muted, fontSize: 11),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _historyTile(HistoryItem h) {
-    final Color color = h.warning ? amber : red;
-    final IconData icon =
-        h.warning ? Icons.info_outline : Icons.warning_amber_rounded;
+  Widget _historyTile(AppPalette p, HistoryItem h) {
+    final color = h.warning ? p.warning : p.danger;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: color.withOpacity(.05),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withOpacity(.25)),
+        color: p.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: p.border),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: color, size: 20),
+          Container(
+            width: 3,
+            height: h.ackAt != null ? 42 : 30,
+            margin: const EdgeInsets.only(top: 2),
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -768,21 +680,28 @@ class _FaultsPageState extends State<FaultsPage> {
                 Text(
                   h.name,
                   style: TextStyle(
-                    color: color,
-                    fontWeight: FontWeight.w800,
+                    color: p.textPrimary,
                     fontSize: 13,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   formatTime(h.at),
-                  style: const TextStyle(color: muted, fontSize: 11),
+                  style: kTabularStyle.copyWith(
+                    color: p.textMuted,
+                    fontSize: 11,
+                  ),
                 ),
                 if (h.ackAt != null) ...[
                   const SizedBox(height: 2),
                   Text(
                     'Acknowledged ${formatTime(h.ackAt!)}',
-                    style: const TextStyle(color: cyan, fontSize: 11),
+                    style: kTabularStyle.copyWith(
+                      color: p.info,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ],
               ],
@@ -792,212 +711,76 @@ class _FaultsPageState extends State<FaultsPage> {
       ),
     );
   }
-}
 
-class _PulseAlertDot extends StatefulWidget {
-  final Color color;
-  const _PulseAlertDot({required this.color});
-
-  @override
-  State<_PulseAlertDot> createState() => _PulseAlertDotState();
-}
-
-class _PulseAlertDotState extends State<_PulseAlertDot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c;
-
-  @override
-  void initState() {
-    super.initState();
-    _c = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-    )..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (context, _) {
-        return Container(
-          width: 9,
-          height: 9,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: widget.color,
-            boxShadow: [
-              BoxShadow(
-                color: widget.color.withOpacity(0.35 + 0.55 * _c.value),
-                blurRadius: 6 + 6 * _c.value,
-                spreadRadius: 1.5 * _c.value,
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _HoldFillButton extends StatefulWidget {
-  final String label;
-  final IconData icon;
-  final Color color;
-  final bool enabled;
-  final VoidCallback onConfirmed;
-  final VoidCallback onShortPress;
-
-  const _HoldFillButton({
-    required this.label,
-    required this.icon,
-    required this.color,
-    required this.enabled,
-    required this.onConfirmed,
-    required this.onShortPress,
-  });
-
-  @override
-  State<_HoldFillButton> createState() => _HoldFillButtonState();
-}
-
-class _HoldFillButtonState extends State<_HoldFillButton>
-    with SingleTickerProviderStateMixin {
-  static const muted = Color(0xFF9FB0C2);
-
-  late final AnimationController _controller;
-  bool _completed = false;
-  bool _pressing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 1),
-    )..addStatusListener((status) {
-        if (status == AnimationStatus.completed) {
-          _completed = true;
-          if (mounted) setState(() => _pressing = false);
-          widget.onConfirmed();
-          _controller.reset();
-        }
-      });
-  }
-
-  void _onDown() {
-    if (!widget.enabled) return;
-    _completed = false;
-    setState(() => _pressing = true);
-    _controller.forward(from: 0);
-  }
-
-  void _onUp() {
-    if (!widget.enabled) return;
-    setState(() => _pressing = false);
-    if (_completed) {
-      _completed = false;
-      return;
+  Widget _eventTile(AppPalette p, DgEvent e) {
+    final Color color;
+    final IconData icon;
+    switch (e.category) {
+      case 'FAULT':
+        color = p.danger;
+        icon = Icons.warning_amber_rounded;
+        break;
+      case 'DG':
+        color = p.ok;
+        icon = Icons.power_settings_new_rounded;
+        break;
+      case 'MAINS':
+        color = p.info;
+        icon = Icons.bolt_rounded;
+        break;
+      case 'MODE':
+        color = p.accent;
+        icon = Icons.tune_rounded;
+        break;
+      default:
+        color = p.textMuted;
+        icon = Icons.info_outline_rounded;
     }
-    _controller.reverse();
-    widget.onShortPress();
-  }
 
-  void _onCancel() {
-    if (mounted) setState(() => _pressing = false);
-    if (_completed) return;
-    _controller.reverse();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color = widget.color;
-    return Opacity(
-      opacity: widget.enabled ? 1 : .4,
-      child: AnimatedScale(
-        scale: _pressing ? 0.975 : 1.0,
-        duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOut,
-        child: GestureDetector(
-          onTapDown: (_) => _onDown(),
-          onTapUp: (_) => _onUp(),
-          onTapCancel: _onCancel,
-          child: Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: color.withOpacity(.10),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: color.withOpacity(.55)),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(13),
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: AnimatedBuilder(
-                      animation: _controller,
-                      builder: (context, child) {
-                        return Align(
-                          alignment: Alignment.centerLeft,
-                          child: FractionallySizedBox(
-                            widthFactor: _controller.value,
-                            heightFactor: 1,
-                            child: ColoredBox(color: color.withOpacity(.28)),
-                          ),
-                        );
-                      },
-                    ),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 19),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  e.title,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 13,
-                      horizontal: 12,
-                    ),
-                    child: Column(
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(widget.icon, color: color, size: 20),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                widget.label,
-                                style: TextStyle(
-                                  color: color,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 1,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 3),
-                        const Text(
-                          'Hold 1 sec',
-                          style: TextStyle(color: muted, fontSize: 10),
-                        ),
-                      ],
-                    ),
+                ),
+                if (e.detail.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    e.detail,
+                    style: TextStyle(color: p.textSecondary, fontSize: 12),
                   ),
                 ],
-              ),
+                const SizedBox(height: 2),
+                Text(
+                  e.formattedTime,
+                  style: kTabularStyle.copyWith(
+                    color: p.textMuted,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
+        ],
       ),
     );
   }
