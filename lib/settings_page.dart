@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_theme.dart';
 import 'ble_link.dart';
 import 'controllers.dart';
 
@@ -38,12 +39,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  static const orange = Color(0xFFFF9800);
-  static const cyan = Color(0xFF10B8D0);
-  static const panel = Color(0xFF1B2D42);
-  static const muted = Color(0xFF9FB0C2);
-  static const red = Color(0xFFFF5964);
-
   bool unlocked = false;
   bool unlocking = false;
   bool isLockedOut = false;
@@ -57,26 +52,26 @@ class _SettingsPageState extends State<SettingsPage> {
   final TextEditingController pwController = TextEditingController();
 
   final List<SettingItem> autoItems = [
-    SettingItem('DG START DELAY', 'sec', 0, 30, 1, 3),
-    SettingItem('CRANK ON TIME', 'sec', 1, 10, 1, 3),
-    SettingItem('CRANK OFF TIME', 'sec', 1, 10, 1, 3),
-    SettingItem('CRANK ATTEMPT', 'times', 1, 10, 1, 5),
-    SettingItem('DG RUN DETECT DELAY', 'sec', 1, 10, 1, 3),
-    SettingItem('DG LOAD DELAY', 'sec', 1, 20, 1, 5),
-    SettingItem('DG TO MAINS LOAD DELAY', 'sec', 1, 20, 1, 3),
-    SettingItem('DG STOP DELAY', 'sec', 1, 60, 1, 10),
-    SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 10),
+    SettingItem('DG Start Delay', 'sec', 0, 30, 1, 3),
+    SettingItem('Crank On Time', 'sec', 1, 10, 1, 3),
+    SettingItem('Crank Off Time', 'sec', 1, 10, 1, 3),
+    SettingItem('Crank Attempts', 'times', 1, 10, 1, 5),
+    SettingItem('DG Run Detect Delay', 'sec', 1, 10, 1, 3),
+    SettingItem('DG Load Delay', 'sec', 1, 20, 1, 5),
+    SettingItem('DG to Mains Transfer Delay', 'sec', 1, 20, 1, 3),
+    SettingItem('DG Stop Delay', 'sec', 1, 60, 1, 10),
+    SettingItem('Stop Relay Hold', 'sec', 1, 60, 1, 10),
   ];
 
   final List<SettingItem> manualItems = [
-    SettingItem('DG START DELAY', 'sec', 0, 30, 1, 3),
-    SettingItem('CRANK ON TIME', 'sec', 1, 10, 1, 3),
-    SettingItem('CRANK OFF TIME', 'sec', 1, 10, 1, 3),
-    SettingItem('CRANK ATTEMPT', 'times', 1, 10, 1, 5),
-    SettingItem('DG RUN DETECT DELAY', 'sec', 1, 10, 1, 3),
-    SettingItem('DG LOAD DELAY', 'sec', 1, 20, 1, 5),
-    SettingItem('DG STOP DELAY', 'sec', 1, 60, 1, 10),
-    SettingItem('STOP RELAY HOLD', 'sec', 1, 60, 1, 10),
+    SettingItem('DG Start Delay', 'sec', 0, 30, 1, 3),
+    SettingItem('Crank On Time', 'sec', 1, 10, 1, 3),
+    SettingItem('Crank Off Time', 'sec', 1, 10, 1, 3),
+    SettingItem('Crank Attempts', 'times', 1, 10, 1, 5),
+    SettingItem('DG Run Detect Delay', 'sec', 1, 10, 1, 3),
+    SettingItem('DG Load Delay', 'sec', 1, 20, 1, 5),
+    SettingItem('DG Stop Delay', 'sec', 1, 60, 1, 10),
+    SettingItem('Stop Relay Hold', 'sec', 1, 60, 1, 10),
   ];
 
   String get _prefix => settingsKeyPrefix(widget.controllerId);
@@ -88,31 +83,16 @@ class _SettingsPageState extends State<SettingsPage> {
     _loadSaved().then((_) => _applyBleSettingsIfUpdated());
   }
 
-  void _showMessage(String text, {int seconds = 2}) {
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.clearSnackBars();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          text,
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-        ),
-        backgroundColor: panel,
-        behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: seconds),
-      ),
-    );
-  }
-
-  Future<void> _persistToPhone() async {
+  Future<void> _persistToPhone({bool autoOnly = false}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       for (int i = 0; i < autoItems.length; i++) {
         await prefs.setInt('${_prefix}auto_v2_$i', autoItems[i].value);
       }
-      for (int i = 0; i < manualItems.length; i++) {
-        await prefs.setInt('${_prefix}manual_v2_$i', manualItems[i].value);
+      if (!autoOnly) {
+        for (int i = 0; i < manualItems.length; i++) {
+          await prefs.setInt('${_prefix}manual_v2_$i', manualItems[i].value);
+        }
       }
     } catch (_) {}
   }
@@ -139,17 +119,19 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _onBleChanged() {
+    if (!mounted) return;
     final ble = widget.ble;
     if (ble != null && !ble.connected && (unlocked || _verifiedPin.isNotEmpty)) {
-      if (mounted) {
-        setState(() {
-          unlocked = false;
-          _verifiedPin = '';
-          _hasLocalEdits = false;
-          isLockedOut = false;
-          pwController.clear();
-        });
-      }
+      setState(() {
+        unlocked = false;
+        _verifiedPin = '';
+        _hasLocalEdits = false;
+        isLockedOut = false;
+        pwController.clear();
+      });
+    } else {
+      // Keep connection status banner and button state in sync live
+      setState(() {});
     }
     _applyBleSettingsIfUpdated();
   }
@@ -193,27 +175,26 @@ class _SettingsPageState extends State<SettingsPage> {
     if (saving) return;
     final ble = widget.ble;
     if (ble == null || !ble.connected) {
-      _showMessage('Connect controller first');
+      showAppSnack(context, 'Connect controller first', isError: true);
       return;
     }
-    if (ble.pairPassword.trim().isNotEmpty && !ble.paired) {
-      _showMessage('Controller password not verified');
+    if (ble.requiresPassword && !ble.paired) {
+      showAppSnack(context, 'Controller password not verified', isError: true);
       return;
     }
     if (_verifiedPin.length != 4) {
       _lockNow();
-      _showMessage('Unlock with controller PIN first');
+      showAppSnack(context, 'Unlock with controller PIN first', isError: true);
       return;
     }
 
-    // Snapshot user edits BEFORE any BLE transfer so SET:AUTO reply cannot overwrite Manual
     final List<int> autoVals = autoItems.map((e) => e.value).toList();
     final List<int> manVals = manualItems.map((e) => e.value).toList();
 
     setState(() => saving = true);
-    String message = 'Sync failed — try again';
 
     try {
+      // 1. Save AUTO parameters first
       String resAuto = await ble.saveRemoteSettings(
         isAuto: true,
         pin: _verifiedPin,
@@ -230,27 +211,49 @@ class _SettingsPageState extends State<SettingsPage> {
         );
       }
 
+      if (!mounted) return;
+
       if (resAuto == 'AUTH:LOCKED') {
-        if (mounted) {
-          setState(() {
-            unlocked = false;
-            isLockedOut = true;
-            _verifiedPin = '';
-            _hasLocalEdits = false;
-            pwController.clear();
-            saving = false;
-          });
-        }
-        _showMessage('SETTINGS LOCKED');
+        setState(() {
+          unlocked = false;
+          isLockedOut = true;
+          _verifiedPin = '';
+          _hasLocalEdits = false;
+          pwController.clear();
+          saving = false;
+        });
+        showAppSnack(context, 'Settings locked on controller', isError: true);
         return;
       }
 
       if (resAuto == 'ERR:UNPAIRED') {
-        if (mounted) setState(() => saving = false);
-        _showMessage('Controller password not verified');
+        setState(() => saving = false);
+        showAppSnack(context, 'Controller password not verified', isError: true);
         return;
       }
 
+      if (_isAuthReject(resAuto)) {
+        // Abort immediately without sending SET:MAN so we don't burn another PIN attempt
+        setState(() => saving = false);
+        _lockNow();
+        showAppSnack(context, 'PIN rejected by controller', isError: true);
+        return;
+      }
+
+      if (resAuto != 'OK') {
+        setState(() => saving = false);
+        showAppSnack(
+          context,
+          'Could not save Auto settings — try again',
+          isError: true,
+        );
+        return;
+      }
+
+      // Persist confirmed Auto values locally right away
+      await _persistToPhone(autoOnly: true);
+
+      // 2. Save MANUAL parameters
       await Future.delayed(const Duration(milliseconds: 350));
       if (!mounted) return;
 
@@ -270,22 +273,29 @@ class _SettingsPageState extends State<SettingsPage> {
         );
       }
 
+      if (!mounted) return;
+
       if (resMan == 'AUTH:LOCKED') {
-        if (mounted) {
-          setState(() {
-            unlocked = false;
-            isLockedOut = true;
-            _verifiedPin = '';
-            _hasLocalEdits = false;
-            pwController.clear();
-            saving = false;
-          });
-        }
-        _showMessage('SETTINGS LOCKED');
+        setState(() {
+          unlocked = false;
+          isLockedOut = true;
+          _verifiedPin = '';
+          _hasLocalEdits = false;
+          pwController.clear();
+          saving = false;
+        });
+        showAppSnack(context, 'Settings locked on controller', isError: true);
         return;
       }
 
-      if (resAuto == 'OK' && resMan == 'OK') {
+      if (_isAuthReject(resMan)) {
+        setState(() => saving = false);
+        _lockNow();
+        showAppSnack(context, 'PIN rejected by controller', isError: true);
+        return;
+      }
+
+      if (resMan == 'OK') {
         for (int i = 0; i < autoItems.length; i++) {
           autoItems[i].value = autoVals[i];
         }
@@ -295,21 +305,25 @@ class _SettingsPageState extends State<SettingsPage> {
         _hasLocalEdits = false;
         _lastSyncedVersion = ble.settingsVersion;
         await _persistToPhone();
-        message = 'Settings saved to controller';
-      } else if (_isAuthReject(resAuto) || _isAuthReject(resMan)) {
-        _lockNow();
-        message = 'PIN rejected by controller';
+        setState(() => saving = false);
+        await _applyBleSettingsIfUpdated(force: true);
+        if (mounted) {
+          showAppSnack(context, 'All settings saved to controller');
+        }
+      } else {
+        setState(() => saving = false);
+        showAppSnack(
+          context,
+          'Auto saved, Manual failed — tap Save to retry',
+          isError: true,
+        );
       }
     } catch (_) {
-      message = 'Save failed';
+      if (mounted) {
+        setState(() => saving = false);
+        showAppSnack(context, 'Save failed', isError: true);
+      }
     }
-
-    if (!mounted) return;
-    setState(() => saving = false);
-    if (message == 'Settings saved to controller') {
-      await _applyBleSettingsIfUpdated(force: true);
-    }
-    _showMessage(message, seconds: 2);
   }
 
   @override
@@ -322,7 +336,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!oldWidget.isActive && widget.isActive) {
       isLockedOut = false;
       pwError = null;
-      if (unlocked && widget.ble != null && widget.ble!.connected) {
+      if (unlocked && (widget.ble?.isReadyForControl ?? false)) {
         widget.ble!.sendCommand('SET:GET');
       }
     } else if (oldWidget.isActive && !widget.isActive) {
@@ -357,7 +371,7 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() => pwError = 'Connect to controller first');
       return;
     }
-    if (ble.pairPassword.trim().isNotEmpty && !ble.paired) {
+    if (ble.requiresPassword && !ble.paired) {
       setState(() => pwError = 'Controller password not verified');
       return;
     }
@@ -396,18 +410,118 @@ class _SettingsPageState extends State<SettingsPage> {
       } else if (res == 'AUTH:NOPIN') {
         pwError = 'Set PIN on controller display first';
       } else if (res == 'AUTH:BAD' || res.startsWith('AUTH:FAIL')) {
-        pwError = 'Wrong PIN';
+        pwError = 'Incorrect PIN';
       } else {
         pwError = 'Controller did not respond';
       }
     });
   }
 
-  void changeValue(SettingItem item, int direction) {
+  void _changeValue(SettingItem item, int direction) {
+    final next = (item.value + direction * item.step).clamp(item.min, item.max);
+    if (next == item.value) return;
+    HapticFeedback.selectionClick();
     setState(() {
       _hasLocalEdits = true;
-      item.value = (item.value + direction * item.step).clamp(item.min, item.max);
+      item.value = next;
     });
+  }
+
+  Future<void> _editValueDirectly(SettingItem item) async {
+    final ctrl = TextEditingController(text: '${item.value}');
+    String? err;
+
+    final result = await showDialog<int>(
+      context: context,
+      builder: (ctx) {
+        final p = ctx.pal;
+        return StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            backgroundColor: p.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: p.borderStrong),
+            ),
+            title: Text(
+              item.label,
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Valid range: ${item.min}–${item.max} ${item.unit}',
+                  style: TextStyle(color: p.textMuted, fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  style: kTabularStyle.copyWith(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  decoration: InputDecoration(
+                    suffixText: item.unit,
+                    errorText: err,
+                  ),
+                  onChanged: (_) {
+                    if (err != null) setLocal(() => err = null);
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text('Cancel', style: TextStyle(color: p.textMuted)),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final parsed = int.tryParse(ctrl.text.trim());
+                  if (parsed == null || parsed < item.min || parsed > item.max) {
+                    setLocal(
+                      () => err = 'Enter ${item.min} to ${item.max}',
+                    );
+                    return;
+                  }
+                  Navigator.of(ctx).pop(parsed);
+                },
+                child: const Text('Apply'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    ctrl.dispose();
+    if (result == null || result == item.value || !mounted) return;
+    setState(() {
+      _hasLocalEdits = true;
+      item.value = result;
+    });
+  }
+
+  void _resetDefaults() {
+    final items = autoSet ? autoItems : manualItems;
+    setState(() {
+      for (final item in items) {
+        item.value = item.defaultValue;
+      }
+      _hasLocalEdits = true;
+    });
+    showAppSnack(
+      context,
+      'Defaults loaded — tap Save to apply to controller',
+    );
   }
 
   void _lockNow() {
@@ -423,40 +537,113 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool bleOn = widget.ble?.connected ?? false;
+    final p = context.pal;
+    final bool bleReady = widget.ble?.isReadyForControl ?? false;
+
     return SafeArea(
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 110),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 36),
         children: [
-          const Text('SETTINGS',
-              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, letterSpacing: 2)),
-          const SizedBox(height: 4),
-          Text(
-            widget.controllerName,
-            style: const TextStyle(
-                color: orange, fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 1.2),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Controller Settings',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.controllerName,
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (unlocked && _hasLocalEdits)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.warning.withAlpha(28),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: p.warning.withAlpha(140)),
+                  ),
+                  child: Text(
+                    'UNSAVED',
+                    style: TextStyle(
+                      color: p.warning,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+            ],
           ),
-          const SizedBox(height: 6),
-          Text(
-            bleOn
-                ? 'Controller online — synced with unit.'
-                : 'Connect controller to unlock & edit settings.',
-            style: TextStyle(color: bleOn ? cyan : muted, fontSize: 11, height: 1.4),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: p.border),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  bleReady
+                      ? Icons.sync_rounded
+                      : Icons.bluetooth_disabled_rounded,
+                  size: 16,
+                  color: bleReady ? p.ok : p.textMuted,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    bleReady
+                        ? 'Controller online — synced with unit EEPROM'
+                        : 'Connect controller to unlock and modify timers',
+                    style: TextStyle(
+                      color: bleReady ? p.textSecondary : p.textMuted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           AnimatedSwitcher(
-            duration: const Duration(milliseconds: 280),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
+            duration: const Duration(milliseconds: 220),
             child: isLockedOut
-                ? KeyedSubtree(key: const ValueKey('stealth_lock'), child: _stealthLockedCard())
+                ? KeyedSubtree(
+                    key: const ValueKey('locked_out'),
+                    child: _lockoutCard(p),
+                  )
                 : !unlocked
-                    ? KeyedSubtree(key: const ValueKey('locked'), child: _passwordCard())
+                    ? KeyedSubtree(
+                        key: const ValueKey('pin_gate'),
+                        child: _pinCard(p, bleReady),
+                      )
                     : KeyedSubtree(
-                        key: const ValueKey('unlocked'),
+                        key: const ValueKey('editor'),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: _settingsBody(),
+                          children: _settingsBody(p),
                         ),
                       ),
           ),
@@ -465,67 +652,94 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _stealthLockedCard() {
+  Widget _lockoutCard(AppPalette p) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 20),
+      padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 20),
       decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: red.withOpacity(.55)),
+        color: p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.danger.withAlpha(150)),
       ),
-      child: const Column(
+      child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.lock, color: red, size: 40),
-          SizedBox(height: 14),
+          Icon(Icons.lock_rounded, color: p.danger, size: 36),
+          const SizedBox(height: 12),
           Text(
-            'SETTINGS LOCKED',
+            'Settings Locked',
             style: TextStyle(
-              color: red,
-              fontSize: 18,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 1.8,
+              color: p.danger,
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
             ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Too many incorrect PIN attempts. Wait on the controller before retrying.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: p.textMuted, fontSize: 12.5, height: 1.4),
           ),
         ],
       ),
     );
   }
 
-  Widget _passwordCard() {
+  Widget _pinCard(AppPalette p, bool bleReady) {
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: orange.withOpacity(.35)),
+        color: p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
-              Icon(Icons.lock_outline, color: orange),
-              SizedBox(width: 10),
-              Text('ENTER TECHNICIAN PIN',
-                  style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+              Icon(Icons.admin_panel_settings_outlined,
+                  color: p.accent, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                'Technician PIN Required',
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Enter the 4-digit controller technician PIN to view and edit protection timers.',
+            style: TextStyle(color: p.textMuted, fontSize: 12.5, height: 1.35),
           ),
           const SizedBox(height: 14),
           TextField(
             controller: pwController,
             obscureText: hidePw,
             maxLength: 4,
+            enabled: bleReady && !unlocking,
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            style: kTabularStyle.copyWith(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 4,
+            ),
             decoration: InputDecoration(
-              hintText: '4-Digit Controller PIN',
+              hintText: '4-Digit PIN',
               errorText: pwError,
-              border: const OutlineInputBorder(),
               counterText: '',
               suffixIcon: IconButton(
                 onPressed: () => setState(() => hidePw = !hidePw),
-                icon: Icon(hidePw ? Icons.visibility_off : Icons.visibility),
+                icon: Icon(
+                  hidePw
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                  size: 20,
+                ),
               ),
             ),
             onChanged: (_) {
@@ -537,12 +751,8 @@ class _SettingsPageState extends State<SettingsPage> {
           SizedBox(
             width: double.infinity,
             child: FilledButton(
-              onPressed: unlocking ? null : _tryUnlock,
-              style: FilledButton.styleFrom(backgroundColor: orange, foregroundColor: Colors.black),
-              child: Text(
-                unlocking ? 'VERIFYING...' : 'UNLOCK',
-                style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.5),
-              ),
+              onPressed: (!bleReady || unlocking) ? null : _tryUnlock,
+              child: Text(unlocking ? 'Verifying...' : 'Unlock Settings'),
             ),
           ),
         ],
@@ -550,99 +760,180 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  List<Widget> _settingsBody() {
+  List<Widget> _settingsBody(AppPalette p) {
     final items = autoSet ? autoItems : manualItems;
     return [
-      SegmentedButton<bool>(
-        segments: const [
-          ButtonSegment(value: true, label: Text('AUTO SETTINGS')),
-          ButtonSegment(value: false, label: Text('MANUAL SETTINGS')),
-        ],
-        selected: {autoSet},
-        showSelectedIcon: false,
-        style: ButtonStyle(
-          textStyle: WidgetStateProperty.all(
-              const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+      SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<bool>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: true, label: Text('Auto Timers')),
+            ButtonSegment(value: false, label: Text('Manual Timers')),
+          ],
+          selected: {autoSet},
+          onSelectionChanged: (s) => setState(() => autoSet = s.first),
         ),
-        onSelectionChanged: (s) => setState(() => autoSet = s.first),
       ),
-      const SizedBox(height: 14),
-      for (int i = 0; i < items.length; i++) _settingRow(i + 1, items[i]),
+      const SizedBox(height: 12),
+      for (int i = 0; i < items.length; i++) _settingRow(p, i + 1, items[i]),
       const SizedBox(height: 12),
       Row(
         children: [
           Expanded(
             child: OutlinedButton.icon(
-              onPressed: _lockNow,
-              icon: const Icon(Icons.lock_outline),
-              label: const Text('LOCK'),
-              style: OutlinedButton.styleFrom(
-                  foregroundColor: cyan, side: const BorderSide(color: cyan)),
+              onPressed: saving ? null : _lockNow,
+              icon: const Icon(Icons.lock_outline_rounded, size: 17),
+              label: const Text('Lock'),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
+            flex: 2,
             child: FilledButton.icon(
               onPressed: saving ? null : _saveAll,
-              icon: const Icon(Icons.save_outlined),
-              label: Text(saving ? 'SAVING...' : 'SAVE'),
-              style: FilledButton.styleFrom(
-                  backgroundColor: orange, foregroundColor: Colors.black),
+              icon: saving
+                  ? SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: p.onAccent,
+                      ),
+                    )
+                  : const Icon(Icons.save_outlined, size: 18),
+              label: Text(saving ? 'Saving...' : 'Save to Controller'),
             ),
           ),
         ],
+      ),
+      const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: saving ? null : _resetDefaults,
+          icon: Icon(Icons.restart_alt_rounded, size: 17, color: p.textMuted),
+          label: Text(
+            'Load Factory Defaults',
+            style: TextStyle(color: p.textMuted, fontSize: 12.5),
+          ),
+        ),
       ),
     ];
   }
 
-  Widget _settingRow(int number, SettingItem item) {
+  Widget _settingRow(AppPalette p, int number, SettingItem item) {
+    final atMin = item.value <= item.min;
+    final atMax = item.value >= item.max;
     final unitText = item.unit.isEmpty ? '' : ' ${item.unit}';
+
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withOpacity(.06)),
+        color: p.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: p.border),
       ),
       child: Row(
         children: [
-          Text('$number',
-              style: const TextStyle(
-                  color: orange, fontWeight: FontWeight.w900, fontSize: 16)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(item.label,
-                    style: const TextStyle(
-                        fontSize: 12, color: muted, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 3),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 160),
-                  child: Align(
-                    key: ValueKey('${item.label}:${item.value}'),
-                    alignment: Alignment.centerLeft,
-                    child: Text('${item.value}$unitText',
-                        style: const TextStyle(
-                            fontSize: 17, fontWeight: FontWeight.w800)),
-                  ),
-                ),
-              ],
+          SizedBox(
+            width: 24,
+            child: Text(
+              number.toString().padLeft(2, '0'),
+              style: kTabularStyle.copyWith(
+                color: p.textMuted,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
-          IconButton(
-            onPressed: () => changeValue(item, -1),
-            icon: const Icon(Icons.remove_circle_outline),
-            color: cyan,
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => _editValueDirectly(item),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.label,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Range ${item.min}–${item.max}$unitText  •  Tap value to type',
+                      style: TextStyle(color: p.textMuted, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
-          IconButton(
-            onPressed: () => changeValue(item, 1),
-            icon: const Icon(Icons.add_circle_outline),
-            color: orange,
+          const SizedBox(width: 8),
+          _stepBtn(
+            p,
+            icon: Icons.remove_rounded,
+            enabled: !atMin,
+            onTap: () => _changeValue(item, -1),
+          ),
+          InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => _editValueDirectly(item),
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 56),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              alignment: Alignment.center,
+              child: Text(
+                '${item.value}$unitText',
+                style: kTabularStyle.copyWith(
+                  color: p.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+          _stepBtn(
+            p,
+            icon: Icons.add_rounded,
+            enabled: !atMax,
+            onTap: () => _changeValue(item, 1),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _stepBtn(
+    AppPalette p, {
+    required IconData icon,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: enabled ? onTap : null,
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: p.surfaceAlt,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: enabled ? p.borderStrong : p.border,
+          ),
+        ),
+        child: Icon(
+          icon,
+          size: 18,
+          color: enabled ? p.textPrimary : p.textMuted.withAlpha(110),
+        ),
       ),
     );
   }
