@@ -34,9 +34,9 @@ flutter_launcher_icons:
   adaptive_icon_foreground: "icon_foreground.png"
 
 flutter_native_splash:
-  color: "#1B2D42"
+  color: "#0C1015"
   android: true
   ios: false
   web: false
   android_12:
-    color: "#1B2D42"
+    color: "#0C1015"
