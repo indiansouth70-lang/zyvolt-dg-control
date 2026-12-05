@@ -12,7 +12,7 @@ class BleLink extends ChangeNotifier {
   static const int _maxRxBufferChars = 2048;
 
   final String deviceName;
-  final String pairPassword;
+  String pairPassword;
 
   BleLink(this.deviceName, {this.pairPassword = ''}) {
     _startAdapterMonitor();
@@ -27,6 +27,7 @@ class BleLink extends ChangeNotifier {
   int? rssi;
 
   bool paired = false;
+  bool pairRejected = false;
   bool pinLocked = false;
   String lastAuthResult = '';
   String lastPairResult = '';
@@ -46,8 +47,21 @@ class BleLink extends ChangeNotifier {
   int settingsVersion = 0;
 
   bool get hasTelemetry => updates > 0;
+  bool get requiresPassword => pairPassword.trim().isNotEmpty;
+  bool get isReadyForControl => connected && (!requiresPassword || paired);
   bool get isAutoMode => mode == 'AUTO';
-  bool get isDgRunning => engineState == 'RUN' || engineState == 'CONFIRM';
+  bool get isManualMode => mode == 'MAN' || mode == 'MANUAL';
+  bool get isOffMode => mode == 'OFF';
+  bool get isCooling => engineState == 'COOL';
+  bool get isCranking =>
+      engineState == 'CRANK' ||
+      engineState == 'START' ||
+      engineState == 'PREHEAT';
+  bool get isDgRunning =>
+      engineState == 'RUN' ||
+      engineState == 'CONFIRM' ||
+      engineState == 'COOL';
+
   int get activeVolt => loadSource == 'MAINS'
       ? mainsVolt
       : (loadSource == 'DG' ? dgVolt : 0);
@@ -64,13 +78,13 @@ class BleLink extends ChangeNotifier {
   String get signalLabel {
     switch (signalBars) {
       case 4:
-        return 'STRONG';
+        return 'Strong';
       case 3:
-        return 'GOOD';
+        return 'Good';
       case 2:
-        return 'FAIR';
+        return 'Fair';
       case 1:
-        return 'WEAK';
+        return 'Weak';
       default:
         return '';
     }
@@ -91,6 +105,8 @@ class BleLink extends ChangeNotifier {
   Completer<String>? _pairCompleter;
   Completer<String>? _authCompleter;
   Completer<String>? _saveCompleter;
+  bool? _pendingSaveIsAuto;
+  List<int>? _pendingSaveValues;
 
   void _update(VoidCallback fn) {
     if (_disposed) return;
@@ -102,6 +118,14 @@ class BleLink extends ChangeNotifier {
     if (c != null && !c.isCompleted) {
       c.complete(result);
     }
+  }
+
+  bool _listEquals(List<int>? a, List<int>? b) {
+    if (a == null || b == null || a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   void _startAdapterMonitor() {
@@ -120,7 +144,8 @@ class BleLink extends ChangeNotifier {
       if (state == BluetoothAdapterState.on &&
           !connected &&
           !busy &&
-          !_manualDisconnect) {
+          !_manualDisconnect &&
+          !pairRejected) {
         connect();
       }
     });
@@ -131,9 +156,18 @@ class BleLink extends ChangeNotifier {
       try {
         await FlutterBluePlus.turnOn();
       } catch (_) {
-        _update(() => status = 'Please turn ON Bluetooth from phone settings');
+        _update(() => status = 'Enable Bluetooth from phone settings');
       }
     }
+  }
+
+  Future<void> updatePairPasswordAndReconnect(String newPassword) async {
+    pairPassword = newPassword.trim();
+    pairRejected = false;
+    lastPairResult = '';
+    await disconnect();
+    _manualDisconnect = false;
+    await connect();
   }
 
   void _startRssiPolling() {
@@ -155,10 +189,10 @@ class BleLink extends ChangeNotifier {
   }
 
   void _scheduleReconnect() {
-    if (_disposed || _manualDisconnect) return;
+    if (_disposed || _manualDisconnect || pairRejected) return;
     if (_reconnectTimer?.isActive ?? false) return;
     _reconnectTimer = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (_disposed || _manualDisconnect || connected) {
+      if (_disposed || _manualDisconnect || pairRejected || connected) {
         _cancelReconnect();
         return;
       }
@@ -212,6 +246,35 @@ class BleLink extends ChangeNotifier {
     if (parsedAuto != null || parsedMan != null) {
       settingsVersion++;
     }
+
+    // Complete a pending save ONLY if returned values match what we actually sent
+    if (_saveCompleter != null &&
+        !_saveCompleter!.isCompleted &&
+        _pendingSaveValues != null &&
+        _pendingSaveIsAuto != null) {
+      final returned = _pendingSaveIsAuto! ? parsedAuto : parsedMan;
+      if (_listEquals(returned, _pendingSaveValues)) {
+        _pendingSaveValues = null;
+        _pendingSaveIsAuto = null;
+        _completePending(_saveCompleter, 'OK');
+      }
+    }
+  }
+
+  static bool _isControlToken(String line) {
+    return line == 'PAIR:OK' ||
+        line.startsWith('PAIR:FAIL') ||
+        line == 'PAIR:LOCKED' ||
+        line == 'ERR:UNPAIRED' ||
+        line == 'AUTH:OK' ||
+        line == 'AUTH:LOCKED' ||
+        line == 'AUTH:BAD' ||
+        line.startsWith('AUTH:FAIL') ||
+        line == 'AUTH:NOPIN' ||
+        line == 'SET:SAVED' ||
+        line == 'SET:ERR' ||
+        line.startsWith('SETDATA:') ||
+        line.startsWith('OTP:');
   }
 
   void _parseLine(String line) {
@@ -223,6 +286,7 @@ class BleLink extends ChangeNotifier {
 
       if (trimmed == 'PAIR:OK') {
         paired = true;
+        pairRejected = false;
         lastPairResult = 'OK';
         status = 'Connected';
         _completePending(_pairCompleter, 'OK');
@@ -230,9 +294,10 @@ class BleLink extends ChangeNotifier {
       }
       if (trimmed.startsWith('PAIR:FAIL') || trimmed == 'PAIR:LOCKED') {
         paired = false;
+        pairRejected = true;
         lastPairResult = trimmed;
         status = trimmed == 'PAIR:LOCKED'
-            ? 'Pairing locked — wait & retry'
+            ? 'Pairing locked on controller'
             : 'Wrong controller password';
         _completePending(_pairCompleter, trimmed);
         return;
@@ -269,16 +334,19 @@ class BleLink extends ChangeNotifier {
       }
 
       if (trimmed == 'SET:SAVED') {
+        _pendingSaveValues = null;
+        _pendingSaveIsAuto = null;
         _completePending(_saveCompleter, 'OK');
         return;
       }
       if (trimmed == 'SET:ERR') {
+        _pendingSaveValues = null;
+        _pendingSaveIsAuto = null;
         _completePending(_saveCompleter, 'SET:ERR');
         return;
       }
       if (trimmed.startsWith('SETDATA:')) {
         _parseSettingsPacket(trimmed.substring(8));
-        _completePending(_saveCompleter, 'OK');
         return;
       }
 
@@ -286,36 +354,40 @@ class BleLink extends ChangeNotifier {
         return;
       }
 
-      updates++;
-
       if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
         try {
-          final Map<String, dynamic> data =
-              jsonDecode(trimmed) as Map<String, dynamic>;
-          if (data['m'] is String) mode = (data['m'] as String).toUpperCase();
-          if (data['e'] is String) {
-            engineState = (data['e'] as String).toUpperCase();
+          final decoded = jsonDecode(trimmed);
+          if (decoded is! Map<String, dynamic>) return;
+          updates++;
+          if (decoded['m'] is String) {
+            mode = (decoded['m'] as String).toUpperCase();
           }
-          if (data['l'] is String) {
-            loadSource = (data['l'] as String).toUpperCase();
+          if (decoded['e'] is String) {
+            engineState = (decoded['e'] as String).toUpperCase();
           }
-          if (data['mv'] is num) mainsVolt = (data['mv'] as num).round();
-          if (data['gv'] is num) dgVolt = (data['gv'] as num).round();
-          if (data['mp'] is num) mainsPresent = (data['mp'] as num) != 0;
-          if (data['dp'] is num) dgPresent = (data['dp'] as num) != 0;
-          if (data['f'] is num) faultCode = (data['f'] as num).round();
-          if (data['s'] is String) systemText = data['s'] as String;
+          if (decoded['l'] is String) {
+            loadSource = (decoded['l'] as String).toUpperCase();
+          }
+          if (decoded['mv'] is num) mainsVolt = (decoded['mv'] as num).round();
+          if (decoded['gv'] is num) dgVolt = (decoded['gv'] as num).round();
+          if (decoded['mp'] is num) mainsPresent = (decoded['mp'] as num) != 0;
+          if (decoded['dp'] is num) dgPresent = (decoded['dp'] as num) != 0;
+          if (decoded['f'] is num) faultCode = (decoded['f'] as num).round();
+          if (decoded['s'] is String) systemText = decoded['s'] as String;
         } catch (_) {}
       }
     });
   }
 
   void _onValue(List<int> bytes) {
+    if (_disposed) return;
     final chunk = utf8.decode(bytes, allowMalformed: true);
+    final single = chunk.trim();
+
     if (!chunk.contains('\n') &&
-        chunk.trim().startsWith('{') &&
-        chunk.trim().endsWith('}')) {
-      _parseLine(chunk);
+        ((single.startsWith('{') && single.endsWith('}')) ||
+            _isControlToken(single))) {
+      _parseLine(single);
       return;
     }
 
@@ -342,8 +414,8 @@ class BleLink extends ChangeNotifier {
   }
 
   Future<bool> _writeRaw(String cleanCmd) async {
-    if (!connected || _commandChar == null || cleanCmd.isEmpty) {
-      _update(() => status = 'Not ready');
+    if (_disposed || !connected || _commandChar == null || cleanCmd.isEmpty) {
+      _update(() => status = 'Controller not ready');
       return false;
     }
     try {
@@ -358,29 +430,47 @@ class BleLink extends ChangeNotifier {
     }
   }
 
+  Future<void> _abortDisposedConnection(BluetoothDevice? dev) async {
+    try {
+      await _scanSub?.cancel();
+      _scanSub = null;
+      await _valueSub?.cancel();
+      _valueSub = null;
+      await _connSub?.cancel();
+      _connSub = null;
+      await dev?.disconnect();
+    } catch (_) {}
+  }
+
   Future<void> connect() async {
-    if (busy || connected) return;
+    if (_disposed || busy || connected) return;
     _manualDisconnect = false;
     final target = deviceName.trim().toLowerCase();
+
     _update(() {
       busy = true;
       paired = false;
+      pairRejected = false;
       status = 'Checking Bluetooth...';
       lastLine = '-';
       updates = 0;
       _rxBuf = '';
     });
 
+    BluetoothDevice? activeDev;
     try {
       if (!await FlutterBluePlus.isSupported) {
-        _update(() => status = 'Bluetooth is not supported on this phone');
+        _update(() => status = 'Bluetooth not supported on this device');
         return;
       }
+      if (_disposed) return;
 
       final adapter = await FlutterBluePlus.adapterState
           .where((s) => s != BluetoothAdapterState.unknown)
           .first
           .timeout(const Duration(seconds: 5));
+      if (_disposed) return;
+
       if (adapter != BluetoothAdapterState.on) {
         _update(() {
           bluetoothOff = true;
@@ -421,6 +511,8 @@ class BleLink extends ChangeNotifier {
         await FlutterBluePlus.stopScan();
       } catch (_) {}
 
+      if (_disposed) return;
+
       if (hit == null) {
         _update(() {
           if (scanError != null) {
@@ -428,7 +520,7 @@ class BleLink extends ChangeNotifier {
                 ? 'Allow Nearby Devices permission in Settings'
                 : 'Unable to scan for $deviceName';
           } else {
-            status = '$deviceName not found. Retrying...';
+            status = '$deviceName not in range. Retrying...';
           }
         });
         _scheduleReconnect();
@@ -436,6 +528,7 @@ class BleLink extends ChangeNotifier {
       }
 
       final dev = hit.device;
+      activeDev = dev;
       _device = dev;
       _update(() {
         rssi = hit.rssi;
@@ -456,28 +549,43 @@ class BleLink extends ChangeNotifier {
             connected = false;
             paired = false;
             rssi = null;
-            status = _manualDisconnect
-                ? 'Disconnected'
-                : 'Connection lost. Reconnecting...';
+            if (!pairRejected) {
+              status = _manualDisconnect
+                  ? 'Disconnected'
+                  : 'Connection lost. Reconnecting...';
+            }
             systemText = 'OFFLINE';
           });
-          if (!_manualDisconnect) {
+          if (!_manualDisconnect && !pairRejected) {
             _scheduleReconnect();
           }
         }
       });
 
       await dev.connect(timeout: const Duration(seconds: 15));
+      if (_disposed) {
+        await _abortDisposedConnection(dev);
+        return;
+      }
 
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
         try {
           await dev.requestMtu(185);
         } catch (_) {}
       }
+      if (_disposed) {
+        await _abortDisposedConnection(dev);
+        return;
+      }
 
       _update(() => status = 'Syncing with controller...');
 
       final services = await dev.discoverServices();
+      if (_disposed) {
+        await _abortDisposedConnection(dev);
+        return;
+      }
+
       BluetoothCharacteristic? statusChar;
       BluetoothCharacteristic? cmdChar;
 
@@ -496,15 +604,19 @@ class BleLink extends ChangeNotifier {
       if (statusChar == null) {
         _update(() {
           connected = true;
-          status = 'Connected (Limited status)';
+          status = 'Connected (Limited telemetry)';
         });
         _startRssiPolling();
         return;
       }
 
-      final first = await statusChar.read();
-      if (first.isNotEmpty) {
-        _onValue(first);
+      try {
+        final first = await statusChar.read();
+        if (first.isNotEmpty) _onValue(first);
+      } catch (_) {}
+      if (_disposed) {
+        await _abortDisposedConnection(dev);
+        return;
       }
 
       await statusChar.setNotifyValue(true);
@@ -514,8 +626,8 @@ class BleLink extends ChangeNotifier {
       _update(() {
         connected = true;
         status = _commandChar != null
-            ? 'Authenticating...'
-            : 'Connected (Read-Only)';
+            ? 'Verifying controller...'
+            : 'Connected (Read-only)';
       });
       _startRssiPolling();
 
@@ -523,17 +635,27 @@ class BleLink extends ChangeNotifier {
         final pw = pairPassword.trim();
         if (pw.isNotEmpty) {
           final pairRes = await sendPairPassword(pw);
+          if (_disposed) {
+            await _abortDisposedConnection(dev);
+            return;
+          }
           if (pairRes != 'OK') {
+            final rejected =
+                pairRes.startsWith('PAIR:FAIL') || pairRes == 'PAIR:LOCKED';
             _update(() {
               paired = false;
+              pairRejected = rejected;
               if (pairRes == 'PAIR:LOCKED') {
-                status = 'Pairing locked — wait & retry';
+                status = 'Pairing locked on controller';
               } else if (pairRes.startsWith('PAIR:FAIL')) {
                 status = 'Wrong controller password';
               } else {
-                status = 'Controller pairing failed';
+                status = 'Controller verification failed';
               }
             });
+            try {
+              await dev.disconnect();
+            } catch (_) {}
             return;
           }
           await Future.delayed(const Duration(milliseconds: 120));
@@ -544,11 +666,21 @@ class BleLink extends ChangeNotifier {
           });
         }
 
+        if (_disposed) {
+          await _abortDisposedConnection(dev);
+          return;
+        }
         await sendCommand('SYS:STATUS');
         await Future.delayed(const Duration(milliseconds: 140));
-        await sendCommand('SET:GET');
+        if (!_disposed && connected) {
+          await sendCommand('SET:GET');
+        }
       }
     } catch (e) {
+      if (_disposed) {
+        await _abortDisposedConnection(activeDev);
+        return;
+      }
       _stopRssiPolling();
       _update(() {
         connected = false;
@@ -582,7 +714,7 @@ class BleLink extends ChangeNotifier {
 
   Future<String> verifyTechnicianPin(String pin) async {
     if (!connected || _commandChar == null) return 'OFFLINE';
-    if (pairPassword.trim().isNotEmpty && !paired) return 'ERR:UNPAIRED';
+    if (requiresPassword && !paired) return 'ERR:UNPAIRED';
     _completePending(_authCompleter, 'SUPERSEDED');
     final completer = Completer<String>();
     _authCompleter = completer;
@@ -604,45 +736,40 @@ class BleLink extends ChangeNotifier {
     required List<int> values,
   }) async {
     if (!connected || _commandChar == null) return 'OFFLINE';
-    if (pairPassword.trim().isNotEmpty && !paired) return 'ERR:UNPAIRED';
+    if (requiresPassword && !paired) return 'ERR:UNPAIRED';
     _completePending(_saveCompleter, 'SUPERSEDED');
     final completer = Completer<String>();
     _saveCompleter = completer;
+    _pendingSaveIsAuto = isAuto;
+    _pendingSaveValues = List<int>.from(values);
 
     final prefix = isAuto ? 'SET:AUTO' : 'SET:MAN';
     final ok = await sendCommand(
       '$prefix:${_sanitizeCmd(pin)}:${values.join(',')}',
     );
     if (!ok) {
+      _pendingSaveIsAuto = null;
+      _pendingSaveValues = null;
       _completePending(completer, 'SEND_FAIL');
       return 'SEND_FAIL';
     }
-    return completer.future.timeout(
+    final res = await completer.future.timeout(
       const Duration(seconds: 5),
       onTimeout: () => 'TIMEOUT',
     );
-  }
-
-  static Future<String> verifyAndPairController(
-    String targetName,
-    String password,
-  ) async {
-    final session = BleOtpSession();
-    final res = await session.startAndRequestOtp(targetName, password);
-    await session.cancelAndClose();
-    return res == 'OTP:SENT' ? 'OK' : res;
+    _pendingSaveIsAuto = null;
+    _pendingSaveValues = null;
+    return res;
   }
 
   Future<bool> sendCommand(String cmd) async {
     final clean = _sanitizeCmd(cmd);
     if (clean.isEmpty) return false;
     if (!connected || _commandChar == null) {
-      _update(() => status = 'Not ready');
+      _update(() => status = 'Controller not ready');
       return false;
     }
-    if (pairPassword.trim().isNotEmpty &&
-        !paired &&
-        !clean.startsWith('PAIR:')) {
+    if (requiresPassword && !paired && !clean.startsWith('PAIR:')) {
       _update(() => status = 'Controller password required');
       return false;
     }
@@ -690,23 +817,27 @@ class BleLink extends ChangeNotifier {
   }
 }
 
-/// Handles Option B + Dynamic 6-digit Screen OTP during Add Controller
+/// Handles controller password + 6-digit screen OTP verification.
+/// Fully cancellable at any stage (scan, connect, or OTP wait).
 class BleOtpSession {
   static const int _maxRxBufferChars = 2048;
 
   BluetoothDevice? _dev;
   BluetoothCharacteristic? _cmdChar;
+  StreamSubscription<List<ScanResult>>? _scanSub;
   StreamSubscription<List<int>>? _valSub;
   StreamSubscription<BluetoothConnectionState>? _connSub;
+  Completer<BluetoothDevice?>? _scanCompleter;
   Completer<String>? _pending;
   String _rxBuf = '';
   bool _connected = false;
   bool _closed = false;
+  bool _cancelled = false;
 
   String _lastTarget = '';
   String _lastPassword = '';
 
-  bool get isConnected => _connected && _cmdChar != null;
+  bool get isConnected => _connected && _cmdChar != null && !_cancelled;
 
   void _complete(String val) {
     if (_pending != null && !_pending!.isCompleted) {
@@ -715,7 +846,15 @@ class BleOtpSession {
   }
 
   void _onBytes(List<int> bytes) {
-    _rxBuf += utf8.decode(bytes, allowMalformed: true);
+    if (_cancelled) return;
+    final chunk = utf8.decode(bytes, allowMalformed: true);
+    final single = chunk.trim();
+    if (!chunk.contains('\n') && _isOtpToken(single)) {
+      _complete(single);
+      return;
+    }
+
+    _rxBuf += chunk;
     if (_rxBuf.length > _maxRxBufferChars) {
       _rxBuf = _rxBuf.substring(_rxBuf.length - _maxRxBufferChars);
     }
@@ -723,18 +862,23 @@ class BleOtpSession {
     _rxBuf = parts.removeLast();
     for (final raw in parts) {
       final line = raw.trim();
-      if (line == 'PAIR:OK' ||
-          line.startsWith('PAIR:FAIL') ||
-          line == 'PAIR:LOCKED' ||
-          line == 'ERR:UNPAIRED' ||
-          line == 'OTP:SENT' ||
-          line == 'OTP:OK' ||
-          line.startsWith('OTP:BAD') ||
-          line == 'OTP:EXPIRED' ||
-          line == 'OTP:MAXFAIL') {
+      if (_isOtpToken(line)) {
         _complete(line);
       }
     }
+  }
+
+  static bool _isOtpToken(String line) {
+    return line == 'PAIR:OK' ||
+        line.startsWith('PAIR:FAIL') ||
+        line == 'PAIR:LOCKED' ||
+        line == 'ERR:UNPAIRED' ||
+        line == 'OTP:SENT' ||
+        line == 'OTP:OK' ||
+        line.startsWith('OTP:BAD') ||
+        line == 'OTP:EXPIRED' ||
+        line == 'OTP:LOCKED' ||
+        line == 'OTP:MAXFAIL';
   }
 
   Future<String> _sendAndWait(String cmd, {int timeoutSec = 5}) async {
@@ -765,22 +909,27 @@ class BleOtpSession {
 
     await _disconnectOnly();
     _closed = false;
+    _cancelled = false;
 
     final target = _lastTarget.toLowerCase();
-    StreamSubscription<List<ScanResult>>? scanSub;
 
     try {
       if (!await FlutterBluePlus.isSupported) return 'ERROR';
+      if (_cancelled) return 'CANCELLED';
+
       final adapter = await FlutterBluePlus.adapterState
           .where((s) => s != BluetoothAdapterState.unknown)
           .first
           .timeout(const Duration(seconds: 5));
+      if (_cancelled) return 'CANCELLED';
       if (adapter != BluetoothAdapterState.on) return 'BT_OFF';
 
       final found = Completer<BluetoothDevice?>();
+      _scanCompleter = found;
       String? scanErr;
 
-      scanSub = FlutterBluePlus.scanResults.listen((results) {
+      await _scanSub?.cancel();
+      _scanSub = FlutterBluePlus.scanResults.listen((results) {
         for (final r in results) {
           if (BleLink.nameOf(r) == target && !found.isCompleted) {
             found.complete(r.device);
@@ -796,12 +945,14 @@ class BleOtpSession {
 
       _dev = await found.future
           .timeout(const Duration(seconds: 10), onTimeout: () => null);
-      await scanSub.cancel();
-      scanSub = null;
+      _scanCompleter = null;
+      await _scanSub?.cancel();
+      _scanSub = null;
       try {
         await FlutterBluePlus.stopScan();
       } catch (_) {}
 
+      if (_cancelled) return 'CANCELLED';
       if (_dev == null) {
         if (scanErr != null && scanErr!.contains('permission')) {
           return 'NO_PERM';
@@ -810,6 +961,11 @@ class BleOtpSession {
       }
 
       await _dev!.connect(timeout: const Duration(seconds: 12));
+      if (_cancelled) {
+        await _disconnectOnly();
+        return 'CANCELLED';
+      }
+
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
         try {
           await _dev!.requestMtu(185);
@@ -825,6 +981,11 @@ class BleOtpSession {
       });
 
       final services = await _dev!.discoverServices();
+      if (_cancelled) {
+        await _disconnectOnly();
+        return 'CANCELLED';
+      }
+
       BluetoothCharacteristic? statusChar;
       BluetoothCharacteristic? cmdChar;
       for (final s in services) {
@@ -848,12 +1009,21 @@ class BleOtpSession {
       _connected = true;
 
       final pairRes = await _sendAndWait('PAIR:$_lastPassword', timeoutSec: 5);
+      if (_cancelled) {
+        await _disconnectOnly();
+        return 'CANCELLED';
+      }
       if (pairRes != 'PAIR:OK') {
         await _disconnectOnly();
         return pairRes;
       }
 
       await Future.delayed(const Duration(milliseconds: 120));
+      if (_cancelled) {
+        await _disconnectOnly();
+        return 'CANCELLED';
+      }
+
       final otpRes = await _sendAndWait('OTP:REQ', timeoutSec: 5);
       if (otpRes != 'OTP:SENT') {
         await _disconnectOnly();
@@ -861,15 +1031,18 @@ class BleOtpSession {
       return otpRes;
     } catch (e) {
       await _disconnectOnly();
+      if (_cancelled) return 'CANCELLED';
       final msg = e.toString().toLowerCase();
       if (msg.contains('permission')) return 'NO_PERM';
       return 'ERROR';
     } finally {
-      await scanSub?.cancel();
+      await _scanSub?.cancel();
+      _scanSub = null;
     }
   }
 
   Future<String> resendOtp() async {
+    if (_cancelled) return 'CANCELLED';
     if (!isConnected) {
       return startAndRequestOtp(_lastTarget, _lastPassword);
     }
@@ -881,6 +1054,7 @@ class BleOtpSession {
   }
 
   Future<String> verifyOtp(String otp) async {
+    if (_cancelled) return 'CANCELLED';
     final code = otp.replaceAll(RegExp(r'[^0-9]'), '');
     if (code.length != 6) return 'OTP:BAD';
     if (!isConnected) {
@@ -893,11 +1067,13 @@ class BleOtpSession {
   Future<String> _reconnectAndPairOnly() async {
     if (_lastTarget.isEmpty || _lastPassword.isEmpty) return 'DISCONNECTED';
     await _disconnectOnly();
+    if (_cancelled) return 'CANCELLED';
     final target = _lastTarget.toLowerCase();
-    StreamSubscription<List<ScanResult>>? scanSub;
     try {
       final found = Completer<BluetoothDevice?>();
-      scanSub = FlutterBluePlus.scanResults.listen((results) {
+      _scanCompleter = found;
+      await _scanSub?.cancel();
+      _scanSub = FlutterBluePlus.scanResults.listen((results) {
         for (final r in results) {
           if (BleLink.nameOf(r) == target && !found.isCompleted) {
             found.complete(r.device);
@@ -910,13 +1086,20 @@ class BleOtpSession {
       });
       _dev = await found.future
           .timeout(const Duration(seconds: 8), onTimeout: () => null);
-      await scanSub.cancel();
+      _scanCompleter = null;
+      await _scanSub?.cancel();
+      _scanSub = null;
       try {
         await FlutterBluePlus.stopScan();
       } catch (_) {}
+      if (_cancelled) return 'CANCELLED';
       if (_dev == null) return 'NOT_FOUND';
 
       await _dev!.connect(timeout: const Duration(seconds: 10));
+      if (_cancelled) {
+        await _disconnectOnly();
+        return 'CANCELLED';
+      }
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
         try {
           await _dev!.requestMtu(185);
@@ -943,7 +1126,8 @@ class BleOtpSession {
     } catch (_) {
       return 'ERROR';
     } finally {
-      await scanSub?.cancel();
+      await _scanSub?.cancel();
+      _scanSub = null;
     }
   }
 
@@ -963,7 +1147,17 @@ class BleOtpSession {
   Future<void> cancelAndClose({bool sendCancel = true}) async {
     if (_closed) return;
     _closed = true;
-    if (sendCancel && isConnected) {
+    _cancelled = true;
+    if (_scanCompleter != null && !_scanCompleter!.isCompleted) {
+      _scanCompleter!.complete(null);
+    }
+    _complete('CANCELLED');
+    await _scanSub?.cancel();
+    _scanSub = null;
+    try {
+      await FlutterBluePlus.stopScan();
+    } catch (_) {}
+    if (sendCancel && _connected && _cmdChar != null) {
       try {
         final payload = utf8.encode('OTP:CANCEL\n');
         final useWithoutResp = !_cmdChar!.properties.write &&
