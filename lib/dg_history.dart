@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DgEvent {
@@ -61,6 +63,10 @@ class DgServiceStats {
   double get hoursRemaining =>
       (serviceIntervalHours - hoursSinceService).clamp(0.0, 99999.0);
 
+  double get progress => serviceIntervalHours <= 0
+      ? 0.0
+      : (hoursSinceService / serviceIntervalHours).clamp(0.0, 1.0);
+
   bool get isServiceDue => hoursSinceService >= serviceIntervalHours;
 
   String get totalFormatted {
@@ -85,16 +91,53 @@ class DgServiceStats {
 }
 
 class DgHistoryStore {
-  static const int _maxEvents = 60;
+  static const int _maxEvents = 80;
 
-  static String _keyEvents(String id) =>
-      'zyvolt_events_${id.trim().toUpperCase()}';
-  static String _keyService(String id) =>
-      'zyvolt_service_${id.trim().toUpperCase()}';
+  static final Map<String, Future<void>> _eventLocks = {};
+  static final Map<String, Future<void>> _statsLocks = {};
+  static final Map<String, ValueNotifier<List<DgEvent>>> _eventNotifiers = {};
+  static final Map<String, ValueNotifier<DgServiceStats>> _statsNotifiers = {};
 
-  static Future<List<DgEvent>> loadEvents(String controllerName) async {
+  static String _norm(String id) => id.trim().toUpperCase();
+  static String _keyEvents(String id) => 'zyvolt_events_${_norm(id)}';
+  static String _keyService(String id) => 'zyvolt_service_${_norm(id)}';
+
+  static ValueNotifier<List<DgEvent>> eventsNotifierFor(String controllerId) {
+    return _eventNotifiers.putIfAbsent(
+      _norm(controllerId),
+      () => ValueNotifier<List<DgEvent>>(const []),
+    );
+  }
+
+  static ValueNotifier<DgServiceStats> statsNotifierFor(String controllerId) {
+    return _statsNotifiers.putIfAbsent(
+      _norm(controllerId),
+      () => ValueNotifier<DgServiceStats>(
+        const DgServiceStats(totalRunSeconds: 0, lastServiceSeconds: 0),
+      ),
+    );
+  }
+
+  static Future<T> _serialized<T>(
+    Map<String, Future<void>> locks,
+    String key,
+    Future<T> Function() action,
+  ) {
+    final prev = locks[key] ?? Future<void>.value();
+    final completer = Completer<T>();
+    locks[key] = prev.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  static Future<List<DgEvent>> _readEventsRaw(String key) async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_keyEvents(controllerName));
+    final raw = prefs.getString(key);
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw);
@@ -108,124 +151,217 @@ class DgHistoryStore {
     }
   }
 
+  static Future<List<DgEvent>> loadEvents(
+    String controllerId, {
+    String? legacyName,
+  }) async {
+    final idKey = _norm(controllerId);
+    return _serialized(_eventLocks, idKey, () async {
+      var list = await _readEventsRaw(_keyEvents(controllerId));
+      if (list.isEmpty &&
+          legacyName != null &&
+          legacyName.trim().isNotEmpty &&
+          _norm(legacyName) != idKey) {
+        final legacy = await _readEventsRaw(_keyEvents(legacyName));
+        if (legacy.isNotEmpty) {
+          list = legacy;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(
+            _keyEvents(controllerId),
+            jsonEncode(list.map((e) => e.toJson()).toList()),
+          );
+          await prefs.remove(_keyEvents(legacyName));
+        }
+      }
+      eventsNotifierFor(controllerId).value = List.unmodifiable(list);
+      return list;
+    });
+  }
+
   static Future<void> addEvent(
-    String controllerName, {
+    String controllerId, {
     required String category,
     required String title,
     String detail = '',
-  }) async {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final list = await loadEvents(controllerName);
+  }) {
+    final idKey = _norm(controllerId);
+    return _serialized(_eventLocks, idKey, () async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final list = await _readEventsRaw(_keyEvents(controllerId));
 
-    // Avoid duplicate spam within 5 seconds
-    if (list.isNotEmpty) {
-      final top = list.first;
-      if (top.category == category &&
-          top.title == title &&
-          (now - top.timestampMs).abs() < 5000) {
-        return;
+      if (list.isNotEmpty) {
+        final top = list.first;
+        if (top.category == category &&
+            top.title == title &&
+            (now - top.timestampMs).abs() < 5000) {
+          return;
+        }
       }
-    }
 
-    list.insert(
-      0,
-      DgEvent(
-        timestampMs: now,
-        category: category,
-        title: title,
-        detail: detail,
-      ),
-    );
-    if (list.length > _maxEvents) {
-      list.removeRange(_maxEvents, list.length);
-    }
+      list.insert(
+        0,
+        DgEvent(
+          timestampMs: now,
+          category: category,
+          title: title,
+          detail: detail,
+        ),
+      );
+      if (list.length > _maxEvents) {
+        list.removeRange(_maxEvents, list.length);
+      }
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _keyEvents(controllerName),
-      jsonEncode(list.map((e) => e.toJson()).toList()),
-    );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _keyEvents(controllerId),
+        jsonEncode(list.map((e) => e.toJson()).toList()),
+      );
+      eventsNotifierFor(controllerId).value = List.unmodifiable(list);
+    });
   }
 
-  static Future<void> clearEvents(String controllerName) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_keyEvents(controllerName));
+  static Future<void> clearEvents(String controllerId) {
+    final idKey = _norm(controllerId);
+    return _serialized(_eventLocks, idKey, () async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_keyEvents(controllerId));
+      eventsNotifierFor(controllerId).value = const [];
+    });
   }
 
-  static Future<DgServiceStats> loadServiceStats(String controllerName) async {
+  static Future<DgServiceStats?> _readStatsRaw(String key) async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_keyService(controllerName));
-    if (raw == null || raw.isEmpty) {
-      return const DgServiceStats(totalRunSeconds: 0, lastServiceSeconds: 0);
-    }
+    final raw = prefs.getString(key);
+    if (raw == null || raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map) {
         return DgServiceStats.fromJson(Map<String, dynamic>.from(decoded));
       }
     } catch (_) {}
-    return const DgServiceStats(totalRunSeconds: 0, lastServiceSeconds: 0);
+    return null;
   }
 
-  static Future<DgServiceStats> _saveServiceStats(
-    String controllerName,
+  static Future<DgServiceStats> loadServiceStats(
+    String controllerId, {
+    String? legacyName,
+  }) {
+    final idKey = _norm(controllerId);
+    return _serialized(_statsLocks, idKey, () async {
+      var stats = await _readStatsRaw(_keyService(controllerId));
+      if (stats == null &&
+          legacyName != null &&
+          legacyName.trim().isNotEmpty &&
+          _norm(legacyName) != idKey) {
+        final legacy = await _readStatsRaw(_keyService(legacyName));
+        if (legacy != null) {
+          stats = legacy;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(
+            _keyService(controllerId),
+            jsonEncode(stats.toJson()),
+          );
+          await prefs.remove(_keyService(legacyName));
+        }
+      }
+      final resolved = stats ??
+          const DgServiceStats(totalRunSeconds: 0, lastServiceSeconds: 0);
+      statsNotifierFor(controllerId).value = resolved;
+      return resolved;
+    });
+  }
+
+  static Future<DgServiceStats> _writeStats(
+    String controllerId,
     DgServiceStats stats,
   ) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
-      _keyService(controllerName),
+      _keyService(controllerId),
       jsonEncode(stats.toJson()),
     );
+    statsNotifierFor(controllerId).value = stats;
     return stats;
   }
 
   static Future<DgServiceStats> addRunSeconds(
-    String controllerName,
+    String controllerId,
     int deltaSeconds,
-  ) async {
-    if (deltaSeconds <= 0) return loadServiceStats(controllerName);
-    final cur = await loadServiceStats(controllerName);
-    return _saveServiceStats(
-      controllerName,
-      DgServiceStats(
-        totalRunSeconds: cur.totalRunSeconds + deltaSeconds,
-        lastServiceSeconds: cur.lastServiceSeconds,
-        serviceIntervalHours: cur.serviceIntervalHours,
-      ),
-    );
+  ) {
+    final idKey = _norm(controllerId);
+    return _serialized(_statsLocks, idKey, () async {
+      final cur = await _readStatsRaw(_keyService(controllerId)) ??
+          const DgServiceStats(totalRunSeconds: 0, lastServiceSeconds: 0);
+      if (deltaSeconds <= 0) return cur;
+      return _writeStats(
+        controllerId,
+        DgServiceStats(
+          totalRunSeconds: cur.totalRunSeconds + deltaSeconds,
+          lastServiceSeconds: cur.lastServiceSeconds,
+          serviceIntervalHours: cur.serviceIntervalHours,
+        ),
+      );
+    });
   }
 
-  static Future<DgServiceStats> markServiceCompleted(
-    String controllerName,
-  ) async {
-    final cur = await loadServiceStats(controllerName);
-    final updated = DgServiceStats(
-      totalRunSeconds: cur.totalRunSeconds,
-      lastServiceSeconds: cur.totalRunSeconds,
-      serviceIntervalHours: cur.serviceIntervalHours,
-    );
+  static Future<DgServiceStats> markServiceCompleted(String controllerId) async {
+    final idKey = _norm(controllerId);
+    final updated = await _serialized(_statsLocks, idKey, () async {
+      final cur = await _readStatsRaw(_keyService(controllerId)) ??
+          const DgServiceStats(totalRunSeconds: 0, lastServiceSeconds: 0);
+      return _writeStats(
+        controllerId,
+        DgServiceStats(
+          totalRunSeconds: cur.totalRunSeconds,
+          lastServiceSeconds: cur.totalRunSeconds,
+          serviceIntervalHours: cur.serviceIntervalHours,
+        ),
+      );
+    });
     await addEvent(
-      controllerName,
+      controllerId,
       category: 'SYS',
       title: 'DG Service Completed',
-      detail: 'Reset at ${cur.totalFormatted}',
+      detail: 'Reset at ${updated.totalFormatted}',
     );
-    return _saveServiceStats(controllerName, updated);
+    return updated;
   }
 
   static Future<DgServiceStats> setServiceInterval(
-    String controllerName,
+    String controllerId,
     int hours,
-  ) async {
-    final safeHours = hours.clamp(10, 2000);
-    final cur = await loadServiceStats(controllerName);
-    return _saveServiceStats(
-      controllerName,
-      DgServiceStats(
-        totalRunSeconds: cur.totalRunSeconds,
-        lastServiceSeconds: cur.lastServiceSeconds,
-        serviceIntervalHours: safeHours,
-      ),
-    );
+  ) {
+    final idKey = _norm(controllerId);
+    return _serialized(_statsLocks, idKey, () async {
+      final safeHours = hours.clamp(10, 2000);
+      final cur = await _readStatsRaw(_keyService(controllerId)) ??
+          const DgServiceStats(totalRunSeconds: 0, lastServiceSeconds: 0);
+      return _writeStats(
+        controllerId,
+        DgServiceStats(
+          totalRunSeconds: cur.totalRunSeconds,
+          lastServiceSeconds: cur.lastServiceSeconds,
+          serviceIntervalHours: safeHours,
+        ),
+      );
+    });
+  }
+
+  static Future<void> deleteAllForController(
+    String controllerId, {
+    String? legacyName,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_keyEvents(controllerId));
+    await prefs.remove(_keyService(controllerId));
+    if (legacyName != null && legacyName.trim().isNotEmpty) {
+      await prefs.remove(_keyEvents(legacyName));
+      await prefs.remove(_keyService(legacyName));
+    }
+    final key = _norm(controllerId);
+    _eventNotifiers.remove(key)?.dispose();
+    _statsNotifiers.remove(key)?.dispose();
+    _eventLocks.remove(key);
+    _statsLocks.remove(key);
   }
 }
