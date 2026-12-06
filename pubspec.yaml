@@ -1,42 +1,32 @@
-name: zyvolt_dg_control
-description: ZYVOLT DG CONTROL app starter
-publish_to: "none"
-version: 1.3.0+4
+name: zynvo_dg_control
+description: ZYNVO AMF & Diesel Generator BLE Controller
+publish_to: 'none'
+version: 2.0.0+2
 
 environment:
-  sdk: ">=3.3.0 <4.0.0"
+  sdk: '>=3.4.0 <4.0.0'
 
 dependencies:
   flutter:
     sdk: flutter
-  shared_preferences: ^2.2.3
-  flutter_secure_storage: ^9.2.2
-  flutter_blue_plus: ^1.34.5
+  cupertino_icons: ^1.0.8
+  flutter_blue_plus: ^1.32.12
+  permission_handler: ^11.3.1
+  shared_preferences: ^2.3.2
+  google_fonts: ^6.2.1
+  http: ^1.2.2
+  path_provider: ^2.1.4
+  open_filex: ^4.5.0
+  package_info_plus: ^8.0.2
   url_launcher: ^6.3.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
-  flutter_launcher_icons: ^0.13.1
-  flutter_native_splash: ^2.4.1
 
 flutter:
   uses-material-design: true
   assets:
-    - file_000000003ec48208af56d581a069948c.png
-
-flutter_launcher_icons:
-  android: true
-  ios: false
-  image_path: "icon_full.png"
-  adaptive_icon_background: "#000000"
-  adaptive_icon_foreground: "icon_foreground.png"
-
-flutter_native_splash:
-  color: "#0C1015"
-  android: true
-  ios: false
-  web: false
-  android_12:
-    color: "#0C1015"
+    - assets/images/zyvolt_dg_3d.png
+    - assets/images/zyvolt_mains_3d.png
