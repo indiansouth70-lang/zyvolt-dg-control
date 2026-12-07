@@ -415,7 +415,7 @@ class _ControlScreenState extends State<ControlScreen> {
                           weight: FontWeight.w600,
                           color: t.loadSource == LoadSource.dg
                               ? p.ok
-                              : t.info,
+                              : p.info,
                         ),
                       ),
                     ),
