@@ -22,6 +22,40 @@ class PinAuthResult {
   const PinAuthResult(this.status, this.message);
 }
 
+class SavedController {
+  final String deviceId;
+  final String bleName;
+  final String customName;
+
+  const SavedController({
+    required this.deviceId,
+    required this.bleName,
+    required this.customName,
+  });
+
+  SavedController copyWith({String? customName, String? bleName}) {
+    return SavedController(
+      deviceId: deviceId,
+      bleName: bleName ?? this.bleName,
+      customName: customName ?? this.customName,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'deviceId': deviceId,
+        'bleName': bleName,
+        'customName': customName,
+      };
+
+  factory SavedController.fromJson(Map<String, dynamic> map) {
+    return SavedController(
+      deviceId: (map['deviceId'] ?? '').toString(),
+      bleName: (map['bleName'] ?? 'ZYNVO-DG').toString(),
+      customName: (map['customName'] ?? map['bleName'] ?? 'ZYNVO-DG').toString(),
+    );
+  }
+}
+
 class BleControllerService extends ChangeNotifier {
   static const String serviceUuid = '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
   static const String txCharUuid = 'beb5483e-36e1-4688-b7f5-ea07361b26a9';
@@ -31,9 +65,17 @@ class BleControllerService extends ChangeNotifier {
 
   static const String _prefLastDeviceId = 'zynvo_last_device_id';
   static const String _prefLastDeviceName = 'zynvo_last_device_name';
+  static const String _prefSavedControllers = 'zynvo_saved_controllers_v1';
 
   ControllerTelemetry _telemetry = ControllerTelemetry.offline();
   ControllerTelemetry get telemetry => _telemetry;
+
+  List<SavedController> _savedControllers = [];
+  List<SavedController> get savedControllers =>
+      List.unmodifiable(_savedControllers);
+
+  String? _connectedDeviceId;
+  String? get connectedDeviceId => _connectedDeviceId;
 
   List<ControllerParam> _autoTimers = ZynvoDefaults.autoTimers();
   List<ControllerParam> get autoTimers => List.unmodifiable(_autoTimers);
@@ -62,9 +104,8 @@ class BleControllerService extends ChangeNotifier {
   bool _isConnecting = false;
   bool get isConnecting => _isConnecting;
 
-  String? _lastDeviceId;
-  String get lastDeviceName => _lastDeviceName;
   String _lastDeviceName = 'ZYNVO-DG-01';
+  String get lastDeviceName => _lastDeviceName;
 
   final List<ScanResult> _scanResults = [];
   List<ScanResult> get scanResults => List.unmodifiable(_scanResults);
@@ -97,15 +138,92 @@ class BleControllerService extends ChangeNotifier {
   int get toastNonce => _toastNonce;
 
   BleControllerService() {
-    _loadSavedDevice();
+    _loadSavedData();
   }
 
-  Future<void> _loadSavedDevice() async {
+  Future<void> _loadSavedData() async {
     final prefs = await SharedPreferences.getInstance();
-    _lastDeviceId = prefs.getString(_prefLastDeviceId);
     _lastDeviceName = prefs.getString(_prefLastDeviceName) ?? 'ZYNVO-DG-01';
+    final rawList = prefs.getString(_prefSavedControllers);
+    if (rawList != null && rawList.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawList) as List<dynamic>;
+        _savedControllers = decoded
+            .whereType<Map<String, dynamic>>()
+            .map(SavedController.fromJson)
+            .where((c) => c.deviceId.isNotEmpty)
+            .toList();
+      } catch (_) {}
+    }
     _telemetry = _telemetry.copyWith(deviceName: _lastDeviceName);
     notifyListeners();
+  }
+
+  Future<void> _persistSavedControllers() async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded =
+        jsonEncode(_savedControllers.map((c) => c.toJson()).toList());
+    await prefs.setString(_prefSavedControllers, encoded);
+  }
+
+  Future<void> addOrUpdateSavedController({
+    required String deviceId,
+    required String bleName,
+    required String customName,
+  }) async {
+    final trimmed = customName.trim().isNotEmpty ? customName.trim() : bleName;
+    final idx = _savedControllers.indexWhere((c) => c.deviceId == deviceId);
+    if (idx >= 0) {
+      _savedControllers[idx] =
+          _savedControllers[idx].copyWith(customName: trimmed, bleName: bleName);
+    } else {
+      _savedControllers.insert(
+        0,
+        SavedController(
+          deviceId: deviceId,
+          bleName: bleName,
+          customName: trimmed,
+        ),
+      );
+    }
+    if (_connectedDeviceId == deviceId) {
+      _lastDeviceName = trimmed;
+      _telemetry = _telemetry.copyWith(deviceName: trimmed);
+    }
+    await _persistSavedControllers();
+    notifyListeners();
+  }
+
+  Future<void> renameSavedController(String deviceId, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return;
+    final idx = _savedControllers.indexWhere((c) => c.deviceId == deviceId);
+    if (idx < 0) return;
+    _savedControllers[idx] = _savedControllers[idx].copyWith(customName: trimmed);
+    if (_connectedDeviceId == deviceId) {
+      _lastDeviceName = trimmed;
+      _telemetry = _telemetry.copyWith(deviceName: trimmed);
+    }
+    await _persistSavedControllers();
+    _emitToast('Controller renamed');
+    notifyListeners();
+  }
+
+  Future<void> removeSavedController(String deviceId) async {
+    if (_connectedDeviceId == deviceId) {
+      await disconnect(silent: true);
+    }
+    _savedControllers.removeWhere((c) => c.deviceId == deviceId);
+    await _persistSavedControllers();
+    _emitToast('Controller removed');
+    notifyListeners();
+  }
+
+  Future<bool> connectToSavedController(SavedController unit) async {
+    final permitted = await _ensureBlePermissions();
+    if (!permitted) return false;
+    final dev = BluetoothDevice.fromId(unit.deviceId);
+    return connectToDevice(dev, customName: unit.customName);
   }
 
   void _emitToast(String msg) {
@@ -209,7 +327,10 @@ class BleControllerService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> connectToDevice(BluetoothDevice device) async {
+  Future<bool> connectToDevice(
+    BluetoothDevice device, {
+    String? customName,
+  }) async {
     await stopScan();
     await disconnect(silent: true);
 
@@ -265,14 +386,28 @@ class BleControllerService extends ChangeNotifier {
         }
       });
 
-      final displayName = device.platformName.trim().isNotEmpty
+      final id = device.remoteId.str;
+      final bleName = device.platformName.trim().isNotEmpty
           ? device.platformName.trim()
           : 'ZYNVO-DG-01';
 
+      final existingIdx = _savedControllers.indexWhere((c) => c.deviceId == id);
+      final displayName = (customName != null && customName.trim().isNotEmpty)
+          ? customName.trim()
+          : (existingIdx >= 0
+              ? _savedControllers[existingIdx].customName
+              : bleName);
+
+      await addOrUpdateSavedController(
+        deviceId: id,
+        bleName: bleName,
+        customName: displayName,
+      );
+
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefLastDeviceId, device.remoteId.str);
+      await prefs.setString(_prefLastDeviceId, id);
       await prefs.setString(_prefLastDeviceName, displayName);
-      _lastDeviceId = device.remoteId.str;
+      _connectedDeviceId = id;
       _lastDeviceName = displayName;
 
       _telemetry = _telemetry.copyWith(
@@ -317,6 +452,7 @@ class BleControllerService extends ChangeNotifier {
     _txChar = null;
     _rxChar = null;
     _device = null;
+    _connectedDeviceId = null;
     lockSettings(silent: true);
     if (_telemetry.connected) {
       _logEvent('BLE Disconnected', _telemetry.deviceName);
@@ -340,6 +476,7 @@ class BleControllerService extends ChangeNotifier {
     _device = null;
     _txChar = null;
     _rxChar = null;
+    _connectedDeviceId = null;
     _telemetry = ControllerTelemetry.offline(deviceName: _lastDeviceName);
     if (!silent) {
       _logEvent('BLE Disconnected', 'Disconnected manually');
@@ -773,7 +910,8 @@ class BleControllerService extends ChangeNotifier {
         clearFaultName: faultCode == 0,
         runMinutes: runMin,
         serviceUsedMinutes: srvMin,
-        serviceIntervalHours: srvInt > 0 ? srvInt : _telemetry.serviceIntervalHours,
+        serviceIntervalHours:
+            srvInt > 0 ? srvInt : _telemetry.serviceIntervalHours,
       );
       notifyListeners();
     } catch (_) {}
@@ -817,7 +955,8 @@ class BleControllerService extends ChangeNotifier {
                 value: vals[i].clamp(_limitParams[i].min, _limitParams[i].max),
               ),
           ];
-          _telemetry = _telemetry.copyWith(serviceIntervalHours: _limitParams[5].value);
+          _telemetry =
+              _telemetry.copyWith(serviceIntervalHours: _limitParams[5].value);
         }
         if (vals.length >= 8) {
           _openWireProtection = vals[6] == 1;
