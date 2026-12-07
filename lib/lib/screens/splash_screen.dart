@@ -1,0 +1,221 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+
+import '../theme/zynvo_theme.dart';
+import '../widgets/zynvo_brand_widgets.dart';
+
+class SplashScreen extends StatefulWidget {
+  final VoidCallback onComplete;
+
+  const SplashScreen({super.key, required this.onComplete});
+
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<SplashScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  Timer? _exitTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    )..forward();
+
+    _exitTimer = Timer(const Duration(milliseconds: 1650), () {
+      if (mounted) widget.onComplete();
+    });
+  }
+
+  @override
+  void dispose() {
+    _exitTimer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  double _easeInterval(double t, double start, double end) {
+    final raw = ((t - start) / (end - start)).clamp(0.0, 1.0);
+    return Curves.easeOutCubic.transform(raw);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ZynvoPalette.of(context);
+
+    return Scaffold(
+      backgroundColor: p.bg,
+      body: SafeArea(
+        child: Center(
+          child: AnimatedBuilder(
+            animation: _ctrl,
+            builder: (context, _) {
+              final t = _ctrl.value;
+              final markReveal = _easeInterval(t, 0.0, 0.42);
+              final lineSweep = _easeInterval(t, 0.16, 0.64);
+              final wordReveal = _easeInterval(t, 0.22, 0.64);
+              final subReveal = _easeInterval(t, 0.44, 0.78);
+
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Opacity(
+                    opacity: markReveal,
+                    child: Transform.scale(
+                      scale: 0.88 + (0.12 * markReveal),
+                      child: SizedBox(
+                        width: 82,
+                        height: 82,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Container(
+                              width: 82,
+                              height: 82,
+                              decoration: BoxDecoration(
+                                color: p.surface,
+                                borderRadius: BorderRadius.circular(22),
+                                border: Border.all(
+                                  color: p.borderStrong,
+                                  width: 1.4,
+                                ),
+                              ),
+                              child: Center(
+                                child: Container(
+                                  width: 52,
+                                  height: 52,
+                                  decoration: BoxDecoration(
+                                    color: p.isDark
+                                        ? const Color(0xFF0D1017)
+                                        : const Color(0xFF121316),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: p.borderStrong,
+                                      width: 1,
+                                    ),
+                                  ),
+                                  child: Center(
+                                    child: ZynvoLogoMark(
+                                      size: 30,
+                                      primary: const Color(0xFFF8FAFC),
+                                      accent: p.accent,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: _CornerTicksPainter(color: p.accent),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 28),
+
+                  // Precision hairline divider sweep
+                  Opacity(
+                    opacity: lineSweep,
+                    child: Container(
+                      width: 72 * lineSweep,
+                      height: 2,
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // ZYNVO wordmark + subtitle
+                  Opacity(
+                    opacity: wordReveal,
+                    child: Transform.translate(
+                      offset: Offset(0, (1.0 - wordReveal) * 10),
+                      child: Column(
+                        children: [
+                          Text(
+                            'ZYNVO',
+                            style: p.displayStyle(
+                              size: 31,
+                              weight: FontWeight.w800,
+                              color: p.text,
+                              letterSpacing: 6.4,
+                              height: 1.0,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Opacity(
+                            opacity: subReveal,
+                            child: Text(
+                              'DG CONTROL SYSTEM',
+                              style: p.monoStyle(
+                                size: 11,
+                                weight: FontWeight.w600,
+                                color: p.muted,
+                                letterSpacing: 2.8,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CornerTicksPainter extends CustomPainter {
+  final Color color;
+  const _CornerTicksPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+
+    const r = 22.0;
+    const len = 12.0;
+
+    // Top-left corner arc
+    final tl = Path()
+      ..moveTo(0, len + 6)
+      ..lineTo(0, r)
+      ..arcToPoint(const Offset(r, 0), radius: const Radius.circular(r))
+      ..lineTo(len + 6, 0);
+    canvas.drawPath(tl, paint);
+
+    // Bottom-right corner arc
+    final br = Path()
+      ..moveTo(size.width, size.height - len - 6)
+      ..lineTo(size.width, size.height - r)
+      ..arcToPoint(
+        Offset(size.width - r, size.height),
+        radius: const Radius.circular(r),
+      )
+      ..lineTo(size.width - len - 6, size.height);
+    canvas.drawPath(br, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CornerTicksPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
