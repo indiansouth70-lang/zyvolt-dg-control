@@ -15,6 +15,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Fix nested lib folder
+        run: |
+          if [ -d "lib/lib" ]; then
+            mv lib/lib /tmp/zynvo_nested_lib
+            cp -r /tmp/zynvo_nested_lib/* lib/
+            rm -rf /tmp/zynvo_nested_lib
+          fi
+          find lib -maxdepth 3 -name "*.dart"
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
