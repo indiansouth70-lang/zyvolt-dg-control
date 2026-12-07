@@ -1,1359 +1,493 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-import 'about_page.dart';
-import 'app_theme.dart';
-import 'ble_link.dart';
-import 'controller_list_page.dart';
-import 'controllers.dart';
-import 'dg_history.dart';
-import 'faults_page.dart';
-import 'settings_page.dart';
-import 'splash_page.dart';
+import 'models/controller_models.dart';
+import 'screens/control_screen.dart';
+import 'screens/faults_about_screens.dart';
+import 'screens/settings_screen.dart';
+import 'screens/splash_screen.dart';
+import 'services/ble_controller_service.dart';
+import 'theme/zynvo_theme.dart';
+import 'widgets/zynvo_brand_widgets.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  await Future.wait([
-    AppThemeController.instance.load(),
-    loadControllers(),
+  SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
   ]);
-  runApp(const ZyvoltApp());
+  runApp(const ZynvoApp());
 }
 
-class ZyvoltApp extends StatelessWidget {
-  const ZyvoltApp({super.key});
+class ZynvoApp extends StatefulWidget {
+  const ZynvoApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: AppThemeController.instance,
-      builder: (context, _) {
-        return MaterialApp(
-          title: 'ZYVOLT DG Control',
-          debugShowCheckedModeBanner: false,
-          theme: AppThemes.light(),
-          darkTheme: AppThemes.dark(),
-          themeMode: AppThemeController.instance.mode,
-          home: SplashPage(
-            next: ControllerListPage(
-              controllerBuilder: (info) => RootShell(controller: info),
-            ),
-          ),
-        );
-      },
-    );
-  }
+  State<ZynvoApp> createState() => _ZynvoAppState();
 }
 
-class RootShell extends StatefulWidget {
-  final ControllerInfo controller;
+class _ZynvoAppState extends State<ZynvoApp> {
+  static const String _prefDark = 'zynvo_dark_mode';
 
-  const RootShell({super.key, required this.controller});
-
-  @override
-  State<RootShell> createState() => _RootShellState();
-}
-
-class _RootShellState extends State<RootShell> {
-  late final BleLink _ble;
-  Timer? _runHourTimer;
-  int _tabIndex = 0;
-
-  // Previous telemetry state for clean edge-triggered event & fault logging
-  bool _hasPrevTelemetry = false;
-  int _prevFaultCode = 0;
-  String _prevEngineState = 'OFF';
-  String _prevMode = '';
-  bool _prevMainsPresent = true;
-
-  String get _id => widget.controller.id;
-  String get _name => widget.controller.name;
+  bool _isDark = true;
+  bool _showSplash = true;
 
   @override
   void initState() {
     super.initState();
-    _ble = BleLink(_name, pairPassword: widget.controller.code);
-    _ble.addListener(_onTelemetryUpdate);
+    _loadTheme();
+  }
 
-    ensureHistoryLoaded(_id);
-    DgHistoryStore.loadEvents(_id, legacyName: _name);
-    DgHistoryStore.loadServiceStats(_id, legacyName: _name);
-
-    _ble.connect();
-
-    _runHourTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (_ble.connected && _ble.hasTelemetry && _ble.isDgRunning) {
-        DgHistoryStore.addRunSeconds(_id, 15);
-      }
+  Future<void> _loadTheme() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _isDark = prefs.getBool(_prefDark) ?? true;
     });
   }
 
-  void _onTelemetryUpdate() {
-    if (!_ble.hasTelemetry) return;
-
-    final int fc = _ble.faultCode;
-    final String eng = _ble.engineState;
-    final String mod = _ble.mode;
-    final bool mainsOk = _ble.mainsPresent;
-
-    if (!_hasPrevTelemetry) {
-      _hasPrevTelemetry = true;
-      _prevFaultCode = fc;
-      _prevEngineState = eng;
-      _prevMode = mod;
-      _prevMainsPresent = mainsOk;
-      if (fc != 0) _handleHardwareFaultCode(fc);
-      if (!mainsOk) {
-        final mf = faultTypeByName('MAINS FAIL');
-        if (mf != null) reportFault(_id, mf);
-      }
-      return;
-    }
-
-    // 1. Hardware fault code transitions
-    if (fc != _prevFaultCode) {
-      if (fc != 0) {
-        _handleHardwareFaultCode(fc);
-      } else {
-        clearActiveFault(_id, 'CRANK FAIL');
-        clearActiveFault(_id, 'DG TRIP');
-        clearActiveFault(_id, 'MAINS SENSOR OPEN');
-        clearActiveFault(_id, 'DG SENSOR OPEN');
-      }
-      _prevFaultCode = fc;
-    }
-
-    // 2. Engine state transitions
-    if (eng != _prevEngineState) {
-      final wasRunning = _prevEngineState == 'RUN' ||
-          _prevEngineState == 'CONFIRM' ||
-          _prevEngineState == 'COOL';
-      final isNowRunning = eng == 'RUN' || eng == 'CONFIRM';
-
-      if (!wasRunning && isNowRunning) {
-        DgHistoryStore.addEvent(
-          _id,
-          category: 'DG',
-          title: 'DG Started',
-          detail: 'Output ${_ble.dgVolt} V  •  Mode $mod',
-        );
-      } else if (_prevEngineState != 'COOL' && eng == 'COOL') {
-        DgHistoryStore.addEvent(
-          _id,
-          category: 'DG',
-          title: 'DG Cooldown Started',
-          detail: 'Engine cooling before shutdown',
-        );
-      } else if (wasRunning && (eng == 'OFF' || eng == 'STOP' || eng == 'FAULT')) {
-        DgHistoryStore.addEvent(
-          _id,
-          category: 'DG',
-          title: eng == 'FAULT' ? 'DG Stopped (Fault)' : 'DG Stopped',
-          detail: 'Load: ${_ble.loadSource}',
-        );
-      }
-
-      if (eng == 'STOP_REST' || eng == 'STOP_FAIL') {
-        final sf = faultTypeByName('DG STOP FAIL');
-        if (sf != null) reportFault(_id, sf);
-      }
-
-      _prevEngineState = eng;
-    }
-
-    // 3. Mains supply transitions
-    if (mainsOk != _prevMainsPresent) {
-      if (!mainsOk) {
-        final mf = faultTypeByName('MAINS FAIL');
-        if (mf != null) reportFault(_id, mf);
-        DgHistoryStore.addEvent(
-          _id,
-          category: 'MAINS',
-          title: 'Mains Supply Failed',
-          detail: 'Measured ${_ble.mainsVolt} V',
-        );
-      } else {
-        clearActiveFault(_id, 'MAINS FAIL');
-        DgHistoryStore.addEvent(
-          _id,
-          category: 'MAINS',
-          title: 'Mains Supply Restored',
-          detail: 'Measured ${_ble.mainsVolt} V',
-        );
-      }
-      _prevMainsPresent = mainsOk;
-    }
-
-    // 4. Mode transitions
-    if (mod.isNotEmpty && mod != _prevMode) {
-      DgHistoryStore.addEvent(
-        _id,
-        category: 'MODE',
-        title: 'Mode Changed to $mod',
-      );
-      _prevMode = mod;
-    }
+  Future<void> _toggleTheme() async {
+    final next = !_isDark;
+    setState(() => _isDark = next);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefDark, next);
   }
 
-  void _handleHardwareFaultCode(int code) {
-    final String? faultName = switch (code) {
-      1 => 'CRANK FAIL',
-      2 => 'DG TRIP',
-      3 => 'MAINS SENSOR OPEN',
-      4 => 'DG SENSOR OPEN',
-      _ => null,
-    };
-    if (faultName == null) return;
-    final type = faultTypeByName(faultName);
-    if (type != null) {
-      reportFault(_id, type);
-    }
-    DgHistoryStore.addEvent(
-      _id,
-      category: 'FAULT',
-      title: faultName,
-      detail: type?.meaning ?? 'Controller fault code $code',
+  @override
+  Widget build(BuildContext context) {
+    SystemChrome.setSystemUIOverlayStyle(
+      SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: _isDark ? Brightness.light : Brightness.dark,
+        systemNavigationBarColor:
+            _isDark ? ZynvoPalette.dark.bg : ZynvoPalette.light.bg,
+        systemNavigationBarIconBrightness:
+            _isDark ? Brightness.light : Brightness.dark,
+      ),
     );
+
+    return MaterialApp(
+      title: 'ZYNVO',
+      debugShowCheckedModeBanner: false,
+      theme: ZynvoTheme.build(false),
+      darkTheme: ZynvoTheme.build(true),
+      themeMode: _isDark ? ThemeMode.dark : ThemeMode.light,
+      home: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 380),
+        child: _showSplash
+            ? SplashScreen(
+                key: const ValueKey('splash'),
+                onComplete: () => setState(() => _showSplash = false),
+              )
+            : ZynvoShell(
+                key: const ValueKey('shell'),
+                isDark: _isDark,
+                onToggleTheme: _toggleTheme,
+              ),
+      ),
+    );
+  }
+}
+
+class ZynvoShell extends StatefulWidget {
+  final bool isDark;
+  final VoidCallback onToggleTheme;
+
+  const ZynvoShell({
+    super.key,
+    required this.isDark,
+    required this.onToggleTheme,
+  });
+
+  @override
+  State<ZynvoShell> createState() => _ZynvoShellState();
+}
+
+class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
+  final BleControllerService _ble = BleControllerService();
+
+  int _tabIndex = 0;
+  int _lastToastNonce = 0;
+  String? _visibleToast;
+  Timer? _toastTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _ble.addListener(_onBleUpdate);
   }
 
   @override
   void dispose() {
-    _runHourTimer?.cancel();
-    _ble.removeListener(_onTelemetryUpdate);
+    WidgetsBinding.instance.removeObserver(this);
+    _toastTimer?.cancel();
+    _ble.removeListener(_onBleUpdate);
     _ble.dispose();
     super.dispose();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Auto-lock Settings if app goes to background
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      _ble.lockSettings(silent: true);
+    }
+  }
+
+  void _onBleUpdate() {
+    if (!mounted) return;
+    if (_ble.toastNonce != _lastToastNonce && _ble.toastMessage != null) {
+      _lastToastNonce = _ble.toastNonce;
+      _showToast(_ble.toastMessage!);
+    }
+    setState(() {});
+  }
+
+  void _showToast(String message) {
+    _toastTimer?.cancel();
+    setState(() => _visibleToast = message);
+    _toastTimer = Timer(const Duration(milliseconds: 2200), () {
+      if (mounted) setState(() => _visibleToast = null);
+    });
+  }
+
+  void _selectTab(int nextIdx) {
+    if (nextIdx == _tabIndex) return;
+    // Instant auto-lock whenever leaving Settings tab
+    if (_tabIndex == 1 && nextIdx != 1) {
+      _ble.lockSettings(silent: true);
+    }
+    setState(() => _tabIndex = nextIdx);
+  }
+
+  void _openBleScannerSheet() {
+    _ble.startScan();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _BleScannerSheet(ble: _ble),
+    ).whenComplete(() => _ble.stopScan());
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final p = context.pal;
-    final faultNotifier = faultStoreFor(_id);
+    final p = ZynvoPalette.of(context);
+    final t = _ble.telemetry;
+
+    final Widget body = switch (_tabIndex) {
+      0 => ControlScreen(
+          ble: _ble,
+          onOpenFaults: () => _selectTab(2),
+        ),
+      1 => SettingsScreen(ble: _ble),
+      2 => FaultsScreen(ble: _ble),
+      _ => AboutScreen(ble: _ble),
+    };
 
     return Scaffold(
-      body: IndexedStack(
-        index: _tabIndex,
-        children: [
-          _ControlCockpit(
-            controller: widget.controller,
-            ble: _ble,
-            onOpenFaults: () => setState(() => _tabIndex = 2),
-          ),
-          SettingsPage(
-            controllerId: _id,
-            controllerName: _name,
-            isActive: _tabIndex == 1,
-            ble: _ble,
-          ),
-          FaultsPage(
-            controllerId: _id,
-            controllerName: _name,
-            ble: _ble,
-          ),
-          const AboutPage(showAppBar: false),
-        ],
-      ),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: p.border, width: 1)),
-        ),
-        child: ValueListenableBuilder<List<FaultEntry>>(
-          valueListenable: faultNotifier,
-          builder: (context, faults, _) {
-            final alarmCount = faults.where((f) => !f.type.warning).length;
-            final totalAlerts = faults.length;
+      backgroundColor: p.bg,
+      body: SafeArea(
+        bottom: false,
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                // Top Hardware Header
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _openBleScannerSheet,
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: p.isDark
+                                      ? const Color(0xFF10131A)
+                                      : const Color(0xFF121316),
+                                  borderRadius: BorderRadius.circular(11),
+                                  border: Border.all(color: p.borderStrong),
+                                ),
+                                child: Center(
+                                  child: ZynvoLogoMark(
+                                    size: 19,
+                                    primary: const Color(0xFFF8FAFC),
+                                    accent: p.accent,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      t.deviceName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: p.displayStyle(
+                                        size: 14,
+                                        weight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Row(
+                                      children: [
+                                        Container(
+                                          width: 6,
+                                          height: 6,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: t.connected ? p.ok : p.muted,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          t.connected
+                                              ? 'BLE Linked'
+                                              : _ble.isConnecting
+                                                  ? 'Connecting...'
+                                                  : 'Offline',
+                                          style: p.monoStyle(
+                                            size: 10.5,
+                                            weight: FontWeight.w500,
+                                            color: t.connected ? p.ok : p.muted,
+                                          ),
+                                        ),
+                                        if (t.connected) ...[
+                                          const SizedBox(width: 8),
+                                          _SignalBars(rssi: t.rssi, color: p.ok),
+                                        ],
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
 
-            return NavigationBar(
-              selectedIndex: _tabIndex.clamp(0, 3),
-              onDestinationSelected: (i) => setState(() => _tabIndex = i),
-              destinations: [
-                const NavigationDestination(
-                  icon: Icon(Icons.dashboard_outlined),
-                  selectedIcon: Icon(Icons.dashboard_rounded),
-                  label: 'Control',
-                ),
-                const NavigationDestination(
-                  icon: Icon(Icons.tune_outlined),
-                  selectedIcon: Icon(Icons.tune_rounded),
-                  label: 'Settings',
-                ),
-                NavigationDestination(
-                  icon: Badge(
-                    isLabelVisible: totalAlerts > 0,
-                    backgroundColor: alarmCount > 0 ? p.danger : p.warning,
-                    label: Text(
-                      '$totalAlerts',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
+                      // BLE Button
+                      _HeaderIconButton(
+                        icon: t.connected
+                            ? Icons.bluetooth_connected_rounded
+                            : Icons.bluetooth_rounded,
+                        iconColor: t.connected ? p.info : p.textSec,
+                        onTap: _openBleScannerSheet,
                       ),
-                    ),
-                    child: const Icon(Icons.warning_amber_outlined),
-                  ),
-                  selectedIcon: Badge(
-                    isLabelVisible: totalAlerts > 0,
-                    backgroundColor: alarmCount > 0 ? p.danger : p.warning,
-                    label: Text(
-                      '$totalAlerts',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
+                      const SizedBox(width: 8),
+                      // Dark/Light Theme Toggle
+                      _HeaderIconButton(
+                        icon: widget.isDark
+                            ? Icons.wb_sunny_outlined
+                            : Icons.nightlight_outlined,
+                        iconColor: p.textSec,
+                        onTap: widget.onToggleTheme,
                       ),
-                    ),
-                    child: const Icon(Icons.warning_amber_rounded),
+                    ],
                   ),
-                  label: 'Faults',
                 ),
-                const NavigationDestination(
-                  icon: Icon(Icons.info_outline_rounded),
-                  selectedIcon: Icon(Icons.info_rounded),
-                  label: 'About',
-                ),
+
+                Expanded(child: body),
               ],
-            );
-          },
+            ),
+
+            // Floating Transient Toast Pill
+            if (_visibleToast != null)
+              Positioned(
+                top: 66,
+                left: 24,
+                right: 24,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.isDark
+                            ? const Color(0xFF1F2430)
+                            : const Color(0xFF121316),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: Colors.white.withAlpha(28)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withAlpha(90),
+                            blurRadius: 16,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        _visibleToast!,
+                        style: p.bodyStyle(
+                          size: 12,
+                          weight: FontWeight.w500,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+            // Floating Obsidian 4-Tab Dock
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: MediaQuery.of(context).padding.bottom + 12,
+              child: Container(
+                height: 62,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  color: p.isDark
+                      ? const Color(0xF012151D)
+                      : const Color(0xF2FFFFFF),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: p.borderStrong),
+                  boxShadow: [
+                    BoxShadow(
+                      color: p.isDark
+                          ? Colors.black.withAlpha(155)
+                          : const Color(0xFF0F172A).withAlpha(32),
+                      blurRadius: 24,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    _DockTabItem(
+                      icon: Icons.bolt_rounded,
+                      label: 'Control',
+                      active: _tabIndex == 0,
+                      onTap: () => _selectTab(0),
+                    ),
+                    _DockTabItem(
+                      icon: Icons.tune_rounded,
+                      label: 'Settings',
+                      active: _tabIndex == 1,
+                      onTap: () => _selectTab(1),
+                    ),
+                    _DockTabItem(
+                      icon: Icons.warning_amber_rounded,
+                      label: 'Faults',
+                      active: _tabIndex == 2,
+                      alertDot: t.faultCode != 0,
+                      onTap: () => _selectTab(2),
+                    ),
+                    _DockTabItem(
+                      icon: Icons.info_outline_rounded,
+                      label: 'About',
+                      active: _tabIndex == 3,
+                      onTap: () => _selectTab(3),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _ControlCockpit extends StatelessWidget {
-  final ControllerInfo controller;
-  final BleLink ble;
-  final VoidCallback onOpenFaults;
+class _HeaderIconButton extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final VoidCallback onTap;
 
-  const _ControlCockpit({
-    required this.controller,
-    required this.ble,
-    required this.onOpenFaults,
+  const _HeaderIconButton({
+    required this.icon,
+    required this.iconColor,
+    required this.onTap,
   });
-
-  Future<void> _sendMode(BuildContext context, String targetMode) async {
-    if (!ble.isReadyForControl) {
-      showAppSnack(context, 'Connect controller first', isError: true);
-      return;
-    }
-    final cmd = targetMode == 'AUTO' ? 'MODE:AUTO' : 'MODE:MAN';
-    final ok = await ble.sendCommand(cmd);
-    if (!context.mounted) return;
-    if (ok) {
-      showAppSnack(context, 'Switched to $targetMode mode');
-    } else {
-      showAppSnack(context, 'Failed to change mode', isError: true);
-    }
-  }
-
-  Future<void> _sendDgCommand(BuildContext context, bool start) async {
-    if (!ble.isReadyForControl) {
-      showAppSnack(context, 'Controller offline', isError: true);
-      return;
-    }
-    if (!ble.isManualMode) {
-      showAppSnack(
-        context,
-        'Switch to MANUAL mode first',
-        isError: true,
-      );
-      return;
-    }
-    final ok = await ble.sendCommand(start ? 'DG:START' : 'DG:STOP');
-    if (!context.mounted) return;
-    if (ok) {
-      showAppSnack(
-        context,
-        start ? 'Start command sent' : 'Stop command sent',
-      );
-    } else {
-      showAppSnack(context, 'Command failed', isError: true);
-    }
-  }
-
-  Future<void> _updatePasswordFlow(BuildContext context) async {
-    final ctrl = TextEditingController();
-    bool obscure = true;
-    String? err;
-
-    final nextPw = await showDialog<String>(
-      context: context,
-      builder: (ctx) {
-        final p = ctx.pal;
-        return StatefulBuilder(
-          builder: (ctx, setLocal) => AlertDialog(
-            backgroundColor: p.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: p.borderStrong),
-            ),
-            title: Text(
-              'Update Controller Password',
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Enter the current pairing password for ${controller.name}.',
-                  style: TextStyle(color: p.textMuted, fontSize: 12.5),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: ctrl,
-                  autofocus: true,
-                  obscureText: obscure,
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    errorText: err,
-                    suffixIcon: IconButton(
-                      onPressed: () => setLocal(() => obscure = !obscure),
-                      icon: Icon(
-                        obscure
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                  onChanged: (_) {
-                    if (err != null) setLocal(() => err = null);
-                  },
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text('Cancel', style: TextStyle(color: p.textMuted)),
-              ),
-              FilledButton(
-                onPressed: () {
-                  final v = ctrl.text.trim();
-                  if (v.isEmpty) {
-                    setLocal(() => err = 'Enter password');
-                    return;
-                  }
-                  Navigator.of(ctx).pop(v);
-                },
-                child: const Text('Save & Connect'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-
-    ctrl.dispose();
-    if (nextPw == null || !context.mounted) return;
-    await updateControllerCode(controller.id, nextPw);
-    await ble.updatePairPasswordAndReconnect(nextPw);
-  }
-
-  Future<void> _editServiceInterval(
-    BuildContext context,
-    DgServiceStats stats,
-  ) async {
-    final ctrl = TextEditingController(text: '${stats.serviceIntervalHours}');
-    String? err;
-
-    final nextHours = await showDialog<int>(
-      context: context,
-      builder: (ctx) {
-        final p = ctx.pal;
-        return StatefulBuilder(
-          builder: (ctx, setLocal) => AlertDialog(
-            backgroundColor: p.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: p.borderStrong),
-            ),
-            title: Text(
-              'Service Interval',
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            content: TextField(
-              controller: ctrl,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: InputDecoration(
-                labelText: 'Hours between services',
-                hintText: '10 – 2000',
-                suffixText: 'hrs',
-                errorText: err,
-              ),
-              onChanged: (_) {
-                if (err != null) setLocal(() => err = null);
-              },
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text('Cancel', style: TextStyle(color: p.textMuted)),
-              ),
-              FilledButton(
-                onPressed: () {
-                  final v = int.tryParse(ctrl.text.trim());
-                  if (v == null || v < 10 || v > 2000) {
-                    setLocal(() => err = 'Enter 10 to 2000 hours');
-                    return;
-                  }
-                  Navigator.of(ctx).pop(v);
-                },
-                child: const Text('Save'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-
-    ctrl.dispose();
-    if (nextHours == null || !context.mounted) return;
-    await DgHistoryStore.setServiceInterval(controller.id, nextHours);
-    if (context.mounted) {
-      showAppSnack(context, 'Service interval set to ${nextHours}h');
-    }
-  }
-
-  Future<void> _confirmServiceDone(BuildContext context) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) {
-        final p = ctx.pal;
-        return AlertDialog(
-          backgroundColor: p.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: p.borderStrong),
-          ),
-          title: Text(
-            'Mark Service Completed',
-            style: TextStyle(
-              color: p.textPrimary,
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          content: Text(
-            'Reset the maintenance countdown timer to 0 hours from the current logged runtime?',
-            style: TextStyle(color: p.textSecondary, fontSize: 13, height: 1.4),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text('Cancel', style: TextStyle(color: p.textMuted)),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Confirm'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (ok != true || !context.mounted) return;
-    await DgHistoryStore.markServiceCompleted(controller.id);
-    if (context.mounted) {
-      showAppSnack(context, 'Service timer reset');
-    }
-  }
-
-  ({String label, Color color, IconData icon}) _engineVisual(
-    AppPalette p,
-    bool online,
-  ) {
-    if (!online) {
-      return (
-        label: 'OFFLINE',
-        color: p.textMuted,
-        icon: Icons.bluetooth_disabled_rounded,
-      );
-    }
-    if (ble.faultCode != 0 || ble.engineState == 'FAULT') {
-      return (
-        label: 'FAULT',
-        color: p.danger,
-        icon: Icons.warning_amber_rounded,
-      );
-    }
-    switch (ble.engineState) {
-      case 'RUN':
-      case 'CONFIRM':
-        return (
-          label: 'RUNNING',
-          color: p.ok,
-          icon: Icons.power_settings_new_rounded,
-        );
-      case 'COOL':
-        return (
-          label: 'COOLDOWN',
-          color: p.info,
-          icon: Icons.ac_unit_rounded,
-        );
-      case 'CRANK':
-      case 'START':
-      case 'PREHEAT':
-        return (
-          label: 'CRANKING',
-          color: p.warning,
-          icon: Icons.bolt_rounded,
-        );
-      case 'STOP':
-      case 'STOP_REST':
-        return (
-          label: 'STOPPING',
-          color: p.warning,
-          icon: Icons.stop_circle_outlined,
-        );
-      default:
-        return (
-          label: 'STANDBY',
-          color: p.textSecondary,
-          icon: Icons.pause_circle_outline_rounded,
-        );
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
-    final p = context.pal;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final faultNotifier = faultStoreFor(controller.id);
-    final statsNotifier = DgHistoryStore.statsNotifierFor(controller.id);
+    final p = ZynvoPalette.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: p.surface,
+          border: Border.all(color: p.border),
+        ),
+        child: Icon(icon, size: 18, color: iconColor),
+      ),
+    );
+  }
+}
 
-    return AnimatedBuilder(
-      animation: Listenable.merge([ble, faultNotifier, statsNotifier]),
-      builder: (context, _) {
-        final bool ready = ble.isReadyForControl;
-        final bool hasData = ble.connected && ble.hasTelemetry;
-        final engine = _engineVisual(p, hasData);
-        final activeAlarms =
-            faultNotifier.value.where((f) => !f.type.warning).toList();
-        final stats = statsNotifier.value;
+class _DockTabItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool active;
+  final bool alertDot;
+  final VoidCallback onTap;
 
-        final bool canStart =
-            ready && ble.isManualMode && !ble.isDgRunning && !ble.isCranking;
-        final bool canStop = ready && ble.isManualMode;
+  const _DockTabItem({
+    required this.icon,
+    required this.label,
+    required this.active,
+    this.alertDot = false,
+    required this.onTap,
+  });
 
-        String controlHint;
-        if (!ble.connected) {
-          controlHint = 'Connect controller to enable DG commands';
-        } else if (!ready) {
-          controlHint = 'Waiting for controller password verification';
-        } else if (ble.isOffMode) {
-          controlHint = 'Controller selector is in OFF mode';
-        } else if (!ble.isManualMode) {
-          controlHint = 'Switch to MANUAL mode to start or stop generator';
-        } else {
-          controlHint = 'Manual control active — hold button 1 sec to execute';
-        }
-
-        return Scaffold(
-          appBar: AppBar(
-            titleSpacing: 4,
-            title: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  @override
+  Widget build(BuildContext context) {
+    final p = ZynvoPalette.of(context);
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
               children: [
-                Text(
-                  controller.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
+                Icon(
+                  icon,
+                  size: 20,
+                  color: active ? p.accent : p.muted,
                 ),
-                const SizedBox(height: 2),
-                Row(
-                  children: [
-                    Container(
+                if (alertDot)
+                  Positioned(
+                    right: -3,
+                    top: -2,
+                    child: Container(
                       width: 7,
                       height: 7,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: ready
-                            ? p.ok
-                            : (ble.busy ? p.warning : p.textMuted),
+                        color: p.danger,
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        ready
-                            ? (ble.signalLabel.isNotEmpty
-                                ? 'Connected • ${ble.signalLabel}'
-                                : 'Connected')
-                            : ble.status,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: ready ? p.ok : p.textMuted,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    if (ready && ble.signalBars > 0) ...[
-                      const SizedBox(width: 8),
-                      SignalBars(
-                        bars: ble.signalBars,
-                        activeColor: p.ok,
-                        inactiveColor: p.borderStrong,
-                      ),
-                    ],
-                  ],
-                ),
+                  ),
               ],
             ),
-            actions: [
-              IconButton(
-                tooltip: ble.connected ? 'Disconnect' : 'Reconnect',
-                onPressed: ble.busy
-                    ? null
-                    : () {
-                        if (ble.connected) {
-                          ble.disconnect();
-                        } else {
-                          ble.connect();
-                        }
-                      },
-                icon: ble.busy
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: p.accent,
-                        ),
-                      )
-                    : Icon(
-                        ble.connected
-                            ? Icons.bluetooth_connected_rounded
-                            : Icons.refresh_rounded,
-                        size: 21,
-                        color: ble.connected ? p.ok : p.textPrimary,
-                      ),
-              ),
-              IconButton(
-                tooltip: isDark ? 'Light Mode' : 'Dark Mode',
-                onPressed: () =>
-                    AppThemeController.instance.toggleBrightness(context),
-                icon: Icon(
-                  isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 4),
-            ],
-          ),
-          body: SafeArea(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-              children: [
-                if (ble.bluetoothOff) ...[
-                  _actionBanner(
-                    p,
-                    color: p.warning,
-                    icon: Icons.bluetooth_disabled_rounded,
-                    title: 'Bluetooth is turned off',
-                    actionLabel: 'Enable',
-                    onAction: () => ble.turnOnBluetooth(),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (ble.pairRejected) ...[
-                  _actionBanner(
-                    p,
-                    color: p.danger,
-                    icon: Icons.key_off_outlined,
-                    title: ble.status,
-                    actionLabel: 'Update Password',
-                    onAction: () => _updatePasswordFlow(context),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (activeAlarms.isNotEmpty) ...[
-                  _actionBanner(
-                    p,
-                    color: p.danger,
-                    icon: Icons.warning_amber_rounded,
-                    title: activeAlarms.length == 1
-                        ? 'Active Alarm: ${activeAlarms.first.type.name}'
-                        : '${activeAlarms.length} Active Alarms',
-                    actionLabel: 'View',
-                    onAction: onOpenFaults,
-                  ),
-                  const SizedBox(height: 12),
-                ],
-
-                // 1. Primary Engine & Transfer Status Strip
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: hasData
-                          ? engine.color.withAlpha(110)
-                          : p.border,
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              color: engine.color.withAlpha(24),
-                              borderRadius: BorderRadius.circular(9),
-                              border: Border.all(
-                                color: engine.color.withAlpha(110),
-                              ),
-                            ),
-                            child: Icon(
-                              engine.icon,
-                              color: engine.color,
-                              size: 20,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'GENERATOR STATE',
-                                  style: TextStyle(
-                                    color: p.textMuted,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.8,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  engine.label,
-                                  style: TextStyle(
-                                    color: engine.color,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.4,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          _loadChip(p, hasData),
-                        ],
-                      ),
-                      if (hasData &&
-                          ble.systemText.trim().isNotEmpty &&
-                          ble.systemText != 'OFFLINE') ...[
-                        const SizedBox(height: 10),
-                        const Divider(),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Icon(Icons.terminal_rounded,
-                                size: 14, color: p.textMuted),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                ble.systemText,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: p.textSecondary,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // 2. Dual Voltage Instrument Readout (Mains vs DG)
-                Row(
-                  children: [
-                    Expanded(
-                      child: _voltageMeterCard(
-                        p,
-                        title: 'MAINS',
-                        volt: hasData ? ble.mainsVolt : null,
-                        present: hasData && ble.mainsPresent,
-                        onLoad: hasData && ble.loadSource == 'MAINS',
-                        presentColor: p.info,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _voltageMeterCard(
-                        p,
-                        title: 'DG OUTPUT',
-                        volt: hasData ? ble.dgVolt : null,
-                        present: hasData && ble.dgPresent,
-                        onLoad: hasData && ble.loadSource == 'DG',
-                        presentColor: p.ok,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-
-                // 3. Operator Control Deck (Visible immediately above the fold)
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            'OPERATING MODE',
-                            style: TextStyle(
-                              color: p.textMuted,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.8,
-                            ),
-                          ),
-                          const Spacer(),
-                          if (hasData && ble.isOffMode)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: p.danger.withAlpha(24),
-                                borderRadius: BorderRadius.circular(5),
-                                border: Border.all(
-                                  color: p.danger.withAlpha(120),
-                                ),
-                              ),
-                              child: Text(
-                                'SWITCH OFF',
-                                style: TextStyle(
-                                  color: p.danger,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      SizedBox(
-                        width: double.infinity,
-                        child: SegmentedButton<String>(
-                          showSelectedIcon: false,
-                          emptySelectionAllowed: true,
-                          segments: const [
-                            ButtonSegment(
-                              value: 'AUTO',
-                              label: Text('AUTO'),
-                            ),
-                            ButtonSegment(
-                              value: 'MANUAL',
-                              label: Text('MANUAL'),
-                            ),
-                          ],
-                          selected: (!hasData || ble.isOffMode)
-                              ? <String>{}
-                              : {ble.isAutoMode ? 'AUTO' : 'MANUAL'},
-                          onSelectionChanged: ready
-                              ? (s) {
-                                  if (s.isNotEmpty) {
-                                    _sendMode(context, s.first);
-                                  }
-                                }
-                              : null,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        controlHint,
-                        style: TextStyle(
-                          color: p.textMuted,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: HoldConfirmButton(
-                              label: 'START DG',
-                              subtitle: 'Hold 1 sec',
-                              icon: Icons.play_arrow_rounded,
-                              color: p.ok,
-                              enabled: canStart,
-                              onConfirmed: () => _sendDgCommand(context, true),
-                              onShortPress: () =>
-                                  showAppSnack(context, 'Hold 1 sec to start'),
-                              onDisabledTap: () => showAppSnack(
-                                context,
-                                !ready
-                                    ? 'Connect controller first'
-                                    : (!ble.isManualMode
-                                        ? 'Switch to MANUAL mode first'
-                                        : 'Generator is already running'),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: HoldConfirmButton(
-                              label: 'STOP DG',
-                              subtitle: 'Hold 1 sec',
-                              icon: Icons.stop_rounded,
-                              color: p.danger,
-                              enabled: canStop,
-                              onConfirmed: () => _sendDgCommand(context, false),
-                              onShortPress: () =>
-                                  showAppSnack(context, 'Hold 1 sec to stop'),
-                              onDisabledTap: () => showAppSnack(
-                                context,
-                                !ready
-                                    ? 'Connect controller first'
-                                    : 'Switch to MANUAL mode first',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // 4. Service & App-Logged Runtime Card
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: stats.isServiceDue
-                          ? p.warning.withAlpha(150)
-                          : p.border,
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'APP LOGGED RUNTIME',
-                                  style: TextStyle(
-                                    color: p.textMuted,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.8,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Tracked while connected via Bluetooth',
-                                  style: TextStyle(
-                                    color: p.textMuted,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Text(
-                            stats.totalFormatted,
-                            style: kTabularStyle.copyWith(
-                              color: p.textPrimary,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: stats.progress,
-                          minHeight: 6,
-                          backgroundColor: p.surfaceAlt,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            stats.isServiceDue ? p.danger : p.accent,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Text(
-                            stats.isServiceDue
-                                ? 'Service due now'
-                                : '${stats.hoursRemaining.toStringAsFixed(1)}h remaining to service',
-                            style: kTabularStyle.copyWith(
-                              color:
-                                  stats.isServiceDue ? p.danger : p.textSecondary,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const Spacer(),
-                          Text(
-                            'Interval: ${stats.serviceIntervalHours}h',
-                            style: kTabularStyle.copyWith(
-                              color: p.textMuted,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: () =>
-                                  _editServiceInterval(context, stats),
-                              child: const Text('Set Interval'),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: () => _confirmServiceDone(context),
-                              child: const Text('Mark Serviced'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _actionBanner(
-    AppPalette p, {
-    required Color color,
-    required IconData icon,
-    required String title,
-    required String actionLabel,
-    required VoidCallback onAction,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: color.withAlpha(22),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withAlpha(130)),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: color, size: 19),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              title,
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: color,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            onPressed: onAction,
-            child: Text(
-              actionLabel,
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _loadChip(AppPalette p, bool hasData) {
-    final String label;
-    final Color color;
-
-    if (!hasData) {
-      label = 'NO LINK';
-      color = p.textMuted;
-    } else if (ble.loadSource == 'MAINS') {
-      label = 'ON MAINS';
-      color = p.info;
-    } else if (ble.loadSource == 'DG') {
-      label = 'ON DG';
-      color = p.ok;
-    } else {
-      label = 'NO LOAD';
-      color = p.warning;
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-      decoration: BoxDecoration(
-        color: color.withAlpha(24),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withAlpha(125)),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.6,
-        ),
-      ),
-    );
-  }
-
-  Widget _voltageMeterCard(
-    AppPalette p, {
-    required String title,
-    required int? volt,
-    required bool present,
-    required bool onLoad,
-    required Color presentColor,
-  }) {
-    final Color barColor = onLoad
-        ? presentColor
-        : (present ? p.accent : p.borderStrong);
-
-    final String statusText;
-    if (volt == null) {
-      statusText = 'Offline';
-    } else if (onLoad) {
-      statusText = 'Supplying load';
-    } else if (present) {
-      statusText = 'Available';
-    } else {
-      statusText = 'Not present';
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: onLoad ? presentColor.withAlpha(140) : p.border,
-        ),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(11),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(height: 3, color: barColor),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 13),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        title,
-                        style: TextStyle(
-                          color: p.textMuted,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                      const Spacer(),
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: volt == null
-                              ? p.borderStrong
-                              : (present ? presentColor : p.textMuted),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (volt == null)
-                    Text(
-                      '--- V',
-                      style: kTabularStyle.copyWith(
-                        color: p.textMuted,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                        height: 1.1,
-                      ),
-                    )
-                  else
-                    _SmoothVoltageText(
-                      value: volt,
-                      style: kTabularStyle.copyWith(
-                        color: p.textPrimary,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                        height: 1.1,
-                      ),
-                    ),
-                  const SizedBox(height: 6),
-                  Text(
-                    statusText,
-                    style: TextStyle(
-                      color: onLoad ? presentColor : p.textMuted,
-                      fontSize: 11.5,
-                      fontWeight: onLoad ? FontWeight.w700 : FontWeight.w500,
-                    ),
-                  ),
-                ],
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: p.bodyStyle(
+                size: 10.5,
+                weight: active ? FontWeight.w600 : FontWeight.w500,
+                color: active ? p.text : p.muted,
               ),
             ),
           ],
@@ -1363,40 +497,241 @@ class _ControlCockpit extends StatelessWidget {
   }
 }
 
-/// Properly interpolates from the previous voltage reading to the new reading.
-class _SmoothVoltageText extends StatefulWidget {
-  final int value;
-  final TextStyle style;
+class _SignalBars extends StatelessWidget {
+  final int rssi;
+  final Color color;
 
-  const _SmoothVoltageText({required this.value, required this.style});
-
-  @override
-  State<_SmoothVoltageText> createState() => _SmoothVoltageTextState();
-}
-
-class _SmoothVoltageTextState extends State<_SmoothVoltageText> {
-  late int _from;
-
-  @override
-  void initState() {
-    super.initState();
-    _from = widget.value;
-  }
-
-  @override
-  void didUpdateWidget(covariant _SmoothVoltageText oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value) {
-      _from = oldWidget.value;
-    }
-  }
+  const _SignalBars({required this.rssi, required this.color});
 
   @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<int>(
-      tween: IntTween(begin: _from, end: widget.value),
-      duration: const Duration(milliseconds: 240),
-      builder: (_, v, __) => Text('$v V', style: widget.style),
+    final p = ZynvoPalette.of(context);
+    final level = rssi >= -60
+        ? 4
+        : rssi >= -72
+            ? 3
+            : rssi >= -85
+                ? 2
+                : 1;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: List.generate(4, (idx) {
+        final lit = idx < level;
+        return Container(
+          width: 2.5,
+          height: 4.5 + idx * 2.2,
+          margin: const EdgeInsets.only(right: 1.5),
+          decoration: BoxDecoration(
+            color: lit ? color : p.borderStrong,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        );
+      }),
+    );
+  }
+}
+
+class _BleScannerSheet extends StatelessWidget {
+  final BleControllerService ble;
+
+  const _BleScannerSheet({required this.ble});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ZynvoPalette.of(context);
+
+    return AnimatedBuilder(
+      animation: ble,
+      builder: (context, _) {
+        final t = ble.telemetry;
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.72,
+          ),
+          padding: EdgeInsets.fromLTRB(
+            18,
+            14,
+            18,
+            MediaQuery.of(context).padding.bottom + 18,
+          ),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            border: Border(top: BorderSide(color: p.borderStrong)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: p.borderStrong,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Controllers',
+                    style: p.displayStyle(size: 17, weight: FontWeight.w600),
+                  ),
+                  GestureDetector(
+                    onTap: ble.isScanning ? ble.stopScan : ble.startScan,
+                    child: Container(
+                      height: 32,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: p.wellBg,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (ble.isScanning)
+                            SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: p.accent,
+                              ),
+                            )
+                          else
+                            Icon(Icons.refresh_rounded, size: 14, color: p.text),
+                          const SizedBox(width: 6),
+                          Text(
+                            ble.isScanning ? 'Scanning' : 'Scan',
+                            style: p.bodyStyle(size: 12, weight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              if (t.connected) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: p.ok.withAlpha(22),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: p.ok.withAlpha(100)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.bluetooth_connected_rounded, size: 18, color: p.ok),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          t.deviceName,
+                          style: p.bodyStyle(size: 13.5, weight: FontWeight.w600),
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: () => ble.disconnect(),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.danger.withAlpha(26),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            'Disconnect',
+                            style: p.bodyStyle(
+                              size: 11.5,
+                              weight: FontWeight.w600,
+                              color: p.danger,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 12),
+
+              Flexible(
+                child: ble.scanResults.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Text(
+                          ble.isScanning ? 'Searching nearby units...' : 'No devices found',
+                          style: p.bodyStyle(size: 12.5, color: p.muted),
+                        ),
+                      )
+                    : ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: ble.scanResults.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (context, idx) {
+                          final r = ble.scanResults[idx];
+                          final name = r.device.platformName.trim().isNotEmpty
+                              ? r.device.platformName.trim()
+                              : r.advertisementData.advName.trim();
+                          return GestureDetector(
+                            onTap: ble.isConnecting
+                                ? null
+                                : () async {
+                                    final ok = await ble.connectToDevice(r.device);
+                                    if (ok && context.mounted) {
+                                      Navigator.of(context).pop();
+                                    }
+                                  },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: p.wellBg,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: p.border),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.memory_rounded, size: 18, color: p.accent),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          name.isNotEmpty ? name : 'BLE Unit',
+                                          style: p.bodyStyle(
+                                            size: 13,
+                                            weight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        Text(
+                                          r.device.remoteId.str,
+                                          style: p.monoStyle(size: 10.5, color: p.muted),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  _SignalBars(rssi: r.rssi, color: p.info),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
