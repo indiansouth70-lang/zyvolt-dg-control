@@ -1,4 +1,4 @@
-name: Build ZYVOLT APK
+name: Build ZYNVO APK
 
 on:
   workflow_dispatch:
@@ -38,12 +38,54 @@ jobs:
       - name: Get Flutter packages
         run: flutter pub get
 
-      - name: Prepare round icons
+      - name: Generate ZYNVO vector icon & splash assets
         run: |
-          if [ -f make_icons.py ]; then
-            pip install pillow
-            python make_icons.py
-          fi
+          pip install pillow
+          python - <<'EOF'
+          import os
+          from PIL import Image, ImageDraw
+
+          os.makedirs("assets/icon", exist_ok=True)
+
+          def render_zynvo(path, bg_rgba, logo_scale=0.58, with_badge=False):
+              hi = 2048
+              img = Image.new("RGBA", (hi, hi), bg_rgba)
+              draw = ImageDraw.Draw(img)
+
+              if with_badge:
+                  pad = int(hi * 0.14)
+                  draw.rounded_rectangle(
+                      [pad, pad, hi - pad, hi - pad],
+                      radius=int(hi * 0.18),
+                      fill=(18, 21, 28, 255),
+                      outline=(255, 255, 255, 34),
+                      width=6,
+                  )
+
+              box = hi * logo_scale
+              ox = (hi - box) / 2.0
+              oy = (hi - box) / 2.0
+              s = box / 40.0
+
+              def pts(coords):
+                  return [(ox + x * s, oy + y * s) for (x, y) in coords]
+
+              white = (248, 250, 252, 255)
+              amber = (245, 158, 11, 255)
+
+              draw.polygon(pts([(6.5, 8.5), (33.0, 8.5), (28.2, 14.0), (6.5, 14.0)]), fill=white)
+              draw.polygon(pts([(25.4, 14.0), (32.2, 14.0), (21.8, 21.1), (16.2, 21.1)]), fill=amber)
+              draw.polygon(pts([(23.8, 18.9), (18.2, 18.9), (7.8, 26.0), (14.6, 26.0)]), fill=amber)
+              draw.polygon(pts([(11.8, 26.0), (33.5, 26.0), (33.5, 31.5), (7.0, 31.5)]), fill=white)
+
+              out = img.resize((1024, 1024), Image.Resampling.LANCZOS)
+              out.save(path, "PNG")
+
+          render_zynvo("assets/icon/zynvo_icon.png", (7, 9, 13, 255), logo_scale=0.56, with_badge=True)
+          render_zynvo("assets/icon/zynvo_icon_fg.png", (0, 0, 0, 0), logo_scale=0.50, with_badge=False)
+          render_zynvo("assets/icon/zynvo_splash.png", (0, 0, 0, 0), logo_scale=0.44, with_badge=False)
+          print("Generated ZYNVO icons successfully.")
+          EOF
 
       - name: Generate launcher icons
         run: dart run flutter_launcher_icons
@@ -53,7 +95,7 @@ jobs:
 
       - name: Set app name
         run: |
-          sed -i 's/android:label="[^"]*"/android:label="ZYVOLT DG CONTROL"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="[^"]*"/android:label="ZYNVO"/' android/app/src/main/AndroidManifest.xml
           grep android:label android/app/src/main/AndroidManifest.xml
 
       - name: Add Android Bluetooth, Internet permissions & Security flags
@@ -74,6 +116,7 @@ jobs:
 
           perms = (
               '    <uses-permission android:name="android.permission.INTERNET" />\n'
+              '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
               '    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />\n'
               '    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" tools:targetApi="s" />\n'
               '    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />\n'
@@ -95,20 +138,11 @@ jobs:
           else:
               xml = xml.replace("<application", '<application\n        android:usesCleartextTraffic="false"', 1)
 
-          https_query = (
+          queries = (
               '        <intent>\n'
               '            <action android:name="android.intent.action.VIEW" />\n'
               '            <data android:scheme="https" />\n'
               '        </intent>\n'
-          )
-
-          if 'android:scheme="https"' not in xml:
-              if "</queries>" in xml:
-                  xml = xml.replace("</queries>", https_query + "    </queries>", 1)
-              else:
-                  xml = xml.replace("</manifest>", "    <queries>\n" + https_query + "    </queries>\n</manifest>", 1)
-
-          tel_query = (
               '        <intent>\n'
               '            <action android:name="android.intent.action.VIEW" />\n'
               '            <data android:scheme="tel" />\n'
@@ -117,13 +151,17 @@ jobs:
               '            <action android:name="android.intent.action.DIAL" />\n'
               '            <data android:scheme="tel" />\n'
               '        </intent>\n'
+              '        <intent>\n'
+              '            <action android:name="android.intent.action.VIEW" />\n'
+              '            <data android:scheme="mailto" />\n'
+              '        </intent>\n'
           )
 
           if 'android:scheme="tel"' not in xml:
               if "</queries>" in xml:
-                  xml = xml.replace("</queries>", tel_query + "    </queries>", 1)
+                  xml = xml.replace("</queries>", queries + "    </queries>", 1)
               else:
-                  xml = xml.replace("</manifest>", "    <queries>\n" + tel_query + "    </queries>\n</manifest>", 1)
+                  xml = xml.replace("</manifest>", "    <queries>\n" + queries + "    </queries>\n</manifest>", 1)
 
           with open(path, "w", encoding="utf-8") as f:
               f.write(xml)
@@ -199,5 +237,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: zyvolt-dg-control-apk
+          name: zynvo-dg-control-apk
           path: build/app/outputs/flutter-apk/app-release.apk
