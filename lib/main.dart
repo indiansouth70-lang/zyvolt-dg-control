@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'models/controller_models.dart';
 import 'screens/control_screen.dart';
 import 'screens/faults_about_screens.dart';
 import 'screens/settings_screen.dart';
@@ -130,8 +129,8 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Auto-lock Settings if app goes to background
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
       _ble.lockSettings(silent: true);
     }
   }
@@ -155,20 +154,21 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
 
   void _selectTab(int nextIdx) {
     if (nextIdx == _tabIndex) return;
-    // Instant auto-lock whenever leaving Settings tab
     if (_tabIndex == 1 && nextIdx != 1) {
       _ble.lockSettings(silent: true);
     }
     setState(() => _tabIndex = nextIdx);
   }
 
-  void _openBleScannerSheet() {
-    _ble.startScan();
+  void _openControllersManager({bool startAdding = false}) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => _BleScannerSheet(ble: _ble),
+      builder: (ctx) => _ControllersManagerSheet(
+        ble: _ble,
+        initialAddMode: startAdding,
+      ),
     ).whenComplete(() => _ble.stopScan());
   }
 
@@ -197,15 +197,21 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
               children: [
                 // Top Hardware Header
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 16, 8),
                   child: Row(
                     children: [
                       Expanded(
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: _openBleScannerSheet,
+                          onTap: () => _openControllersManager(),
                           child: Row(
                             children: [
+                              Icon(
+                                Icons.chevron_left_rounded,
+                                size: 22,
+                                color: p.muted,
+                              ),
+                              const SizedBox(width: 2),
                               Container(
                                 width: 34,
                                 height: 34,
@@ -276,13 +282,20 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
                         ),
                       ),
 
-                      // BLE Button
+                      // Quick Add Controller Button
+                      _HeaderIconButton(
+                        icon: Icons.add_rounded,
+                        iconColor: p.accent,
+                        onTap: () => _openControllersManager(startAdding: true),
+                      ),
+                      const SizedBox(width: 8),
+                      // BLE Units Button
                       _HeaderIconButton(
                         icon: t.connected
                             ? Icons.bluetooth_connected_rounded
                             : Icons.bluetooth_rounded,
                         iconColor: t.connected ? p.info : p.textSec,
-                        onTap: _openBleScannerSheet,
+                        onTap: () => _openControllersManager(),
                       ),
                       const SizedBox(width: 8),
                       // Dark/Light Theme Toggle
@@ -531,22 +544,136 @@ class _SignalBars extends StatelessWidget {
   }
 }
 
-class _BleScannerSheet extends StatelessWidget {
+/// Multi-Controller Manager Sheet: Saved Controllers + Add Controller Scanner + Rename/Delete
+class _ControllersManagerSheet extends StatefulWidget {
   final BleControllerService ble;
+  final bool initialAddMode;
 
-  const _BleScannerSheet({required this.ble});
+  const _ControllersManagerSheet({
+    required this.ble,
+    this.initialAddMode = false,
+  });
+
+  @override
+  State<_ControllersManagerSheet> createState() =>
+      _ControllersManagerSheetState();
+}
+
+class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
+  late bool _addingNew;
+
+  @override
+  void initState() {
+    super.initState();
+    _addingNew = widget.initialAddMode || widget.ble.savedControllers.isEmpty;
+    if (_addingNew) {
+      widget.ble.startScan();
+    }
+  }
+
+  Future<String?> _promptControllerName(String initialName, String title) async {
+    final p = ZynvoPalette.of(context);
+    final ctrl = TextEditingController(text: initialName);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: p.borderStrong),
+        ),
+        title: Text(title, style: p.displayStyle(size: 16, weight: FontWeight.w600)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: p.bodyStyle(size: 14),
+          decoration: InputDecoration(
+            hintText: 'Controller Name',
+            hintStyle: p.bodyStyle(size: 13, color: p.muted),
+            filled: true,
+            fillColor: p.wellBg,
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: p.border),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: p.accent),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(null),
+            child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(
+              'Save',
+              style: p.bodyStyle(color: p.accent, weight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return result;
+  }
+
+  Future<void> _confirmDelete(SavedController unit) async {
+    final p = ZynvoPalette.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: p.borderStrong),
+        ),
+        title: Text(
+          'Remove Controller',
+          style: p.displayStyle(size: 16, weight: FontWeight.w600),
+        ),
+        content: Text(
+          'Remove "${unit.customName}" from saved controllers?',
+          style: p.bodyStyle(size: 13, color: p.textSec),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              'Remove',
+              style: p.bodyStyle(color: p.danger, weight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await widget.ble.removeSavedController(unit.deviceId);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
 
     return AnimatedBuilder(
-      animation: ble,
+      animation: widget.ble,
       builder: (context, _) {
-        final t = ble.telemetry;
+        final saved = widget.ble.savedControllers;
+        final t = widget.ble.telemetry;
+
         return Container(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.72,
+            maxHeight: MediaQuery.of(context).size.height * 0.78,
           ),
           padding: EdgeInsets.fromLTRB(
             18,
@@ -571,163 +698,353 @@ class _BleScannerSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 14),
+
+              // Sheet Header
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Controllers',
-                    style: p.displayStyle(size: 17, weight: FontWeight.w600),
-                  ),
-                  GestureDetector(
-                    onTap: ble.isScanning ? ble.stopScan : ble.startScan,
-                    child: Container(
-                      height: 32,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        color: p.wellBg,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: p.border),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (ble.isScanning)
-                            SizedBox(
-                              width: 12,
-                              height: 12,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 1.8,
-                                color: p.accent,
-                              ),
-                            )
-                          else
-                            Icon(Icons.refresh_rounded, size: 14, color: p.text),
-                          const SizedBox(width: 6),
-                          Text(
-                            ble.isScanning ? 'Scanning' : 'Scan',
-                            style: p.bodyStyle(size: 12, weight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-
-              if (t.connected) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: p.ok.withAlpha(22),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: p.ok.withAlpha(100)),
-                  ),
-                  child: Row(
+                  Row(
                     children: [
-                      Icon(Icons.bluetooth_connected_rounded, size: 18, color: p.ok),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          t.deviceName,
-                          style: p.bodyStyle(size: 13.5, weight: FontWeight.w600),
-                        ),
-                      ),
-                      GestureDetector(
-                        onTap: () => ble.disconnect(),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: p.danger.withAlpha(26),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            'Disconnect',
-                            style: p.bodyStyle(
-                              size: 11.5,
-                              weight: FontWeight.w600,
-                              color: p.danger,
+                      if (_addingNew && saved.isNotEmpty)
+                        GestureDetector(
+                          onTap: () {
+                            widget.ble.stopScan();
+                            setState(() => _addingNew = false);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Icon(
+                              Icons.arrow_back_ios_new_rounded,
+                              size: 16,
+                              color: p.textSec,
                             ),
                           ),
                         ),
+                      Text(
+                        _addingNew ? 'Add Controller' : 'Controllers',
+                        style: p.displayStyle(size: 17, weight: FontWeight.w600),
                       ),
                     ],
                   ),
-                ),
-              ],
-
-              const SizedBox(height: 12),
-
-              Flexible(
-                child: ble.scanResults.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 28),
-                        child: Text(
-                          ble.isScanning ? 'Searching nearby units...' : 'No devices found',
-                          style: p.bodyStyle(size: 12.5, color: p.muted),
+                  if (_addingNew)
+                    GestureDetector(
+                      onTap: widget.ble.isScanning
+                          ? widget.ble.stopScan
+                          : widget.ble.startScan,
+                      child: Container(
+                        height: 32,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: p.wellBg,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: p.border),
                         ),
-                      )
-                    : ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: ble.scanResults.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (context, idx) {
-                          final r = ble.scanResults[idx];
-                          final name = r.device.platformName.trim().isNotEmpty
-                              ? r.device.platformName.trim()
-                              : r.advertisementData.advName.trim();
-                          return GestureDetector(
-                            onTap: ble.isConnecting
-                                ? null
-                                : () async {
-                                    final ok = await ble.connectToDevice(r.device);
-                                    if (ok && context.mounted) {
-                                      Navigator.of(context).pop();
-                                    }
-                                  },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 12,
-                              ),
-                              decoration: BoxDecoration(
-                                color: p.wellBg,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: p.border),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(Icons.memory_rounded, size: 18, color: p.accent),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          name.isNotEmpty ? name : 'BLE Unit',
-                                          style: p.bodyStyle(
-                                            size: 13,
-                                            weight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        Text(
-                                          r.device.remoteId.str,
-                                          style: p.monoStyle(size: 10.5, color: p.muted),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  _SignalBars(rssi: r.rssi, color: p.info),
-                                ],
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (widget.ble.isScanning)
+                              SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.8,
+                                  color: p.accent,
+                                ),
+                              )
+                            else
+                              Icon(Icons.refresh_rounded, size: 14, color: p.text),
+                            const SizedBox(width: 6),
+                            Text(
+                              widget.ble.isScanning ? 'Scanning' : 'Scan',
+                              style: p.bodyStyle(size: 12, weight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    GestureDetector(
+                      onTap: () {
+                        setState(() => _addingNew = true);
+                        widget.ble.startScan();
+                      },
+                      child: Container(
+                        height: 34,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: p.accent,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.add_rounded, size: 16, color: p.onAccent),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Add Controller',
+                              style: p.bodyStyle(
+                                size: 12,
+                                weight: FontWeight.w600,
+                                color: p.onAccent,
                               ),
                             ),
-                          );
-                        },
+                          ],
+                        ),
                       ),
+                    ),
+                ],
               ),
+
+              const SizedBox(height: 14),
+
+              // Body: Either Saved Controllers List OR Add Controller BLE Scanner
+              if (!_addingNew)
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: saved.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 9),
+                    itemBuilder: (context, idx) {
+                      final unit = saved[idx];
+                      final isConnected = t.connected &&
+                          widget.ble.connectedDeviceId == unit.deviceId;
+                      return GestureDetector(
+                        onTap: widget.ble.isConnecting
+                            ? null
+                            : () async {
+                                if (isConnected) {
+                                  if (context.mounted) Navigator.of(context).pop();
+                                  return;
+                                }
+                                final ok =
+                                    await widget.ble.connectToSavedController(unit);
+                                if (ok && context.mounted) {
+                                  Navigator.of(context).pop();
+                                }
+                              },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isConnected ? p.ok.withAlpha(22) : p.wellBg,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: isConnected ? p.ok.withAlpha(110) : p.border,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: isConnected
+                                      ? p.ok.withAlpha(32)
+                                      : p.surface,
+                                  border: Border.all(
+                                    color: isConnected ? p.ok : p.border,
+                                  ),
+                                ),
+                                child: Icon(
+                                  isConnected
+                                      ? Icons.bluetooth_connected_rounded
+                                      : Icons.memory_rounded,
+                                  size: 17,
+                                  color: isConnected ? p.ok : p.accent,
+                                ),
+                              ),
+                              const SizedBox(width: 11),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      unit.customName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: p.bodyStyle(
+                                        size: 13.5,
+                                        weight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      isConnected
+                                          ? 'Connected'
+                                          : unit.bleName,
+                                      style: p.monoStyle(
+                                        size: 10.5,
+                                        color: isConnected ? p.ok : p.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (isConnected)
+                                GestureDetector(
+                                  onTap: () => widget.ble.disconnect(),
+                                  child: Container(
+                                    margin: const EdgeInsets.only(right: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: p.danger.withAlpha(26),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      'Disconnect',
+                                      style: p.bodyStyle(
+                                        size: 11,
+                                        weight: FontWeight.w600,
+                                        color: p.danger,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                icon: Icon(
+                                  Icons.edit_outlined,
+                                  size: 17,
+                                  color: p.textSec,
+                                ),
+                                onPressed: () async {
+                                  final nextName = await _promptControllerName(
+                                    unit.customName,
+                                    'Rename Controller',
+                                  );
+                                  if (nextName != null && nextName.isNotEmpty) {
+                                    await widget.ble.renameSavedController(
+                                      unit.deviceId,
+                                      nextName,
+                                    );
+                                  }
+                                },
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                icon: Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 18,
+                                  color: p.muted,
+                                ),
+                                onPressed: () => _confirmDelete(unit),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                )
+              else
+                Flexible(
+                  child: widget.ble.scanResults.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 30),
+                          child: Text(
+                            widget.ble.isScanning
+                                ? 'Searching nearby units...'
+                                : 'No devices found',
+                            style: p.bodyStyle(size: 12.5, color: p.muted),
+                          ),
+                        )
+                      : ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: widget.ble.scanResults.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 8),
+                          itemBuilder: (context, idx) {
+                            final r = widget.ble.scanResults[idx];
+                            final bleName =
+                                r.device.platformName.trim().isNotEmpty
+                                    ? r.device.platformName.trim()
+                                    : r.advertisementData.advName.trim();
+                            final label =
+                                bleName.isNotEmpty ? bleName : 'ZYNVO-DG';
+
+                            return GestureDetector(
+                              onTap: widget.ble.isConnecting
+                                  ? null
+                                  : () async {
+                                      final chosenName =
+                                          await _promptControllerName(
+                                        label,
+                                        'Add Controller',
+                                      );
+                                      if (chosenName == null) return;
+                                      final ok = await widget.ble.connectToDevice(
+                                        r.device,
+                                        customName: chosenName.isNotEmpty
+                                            ? chosenName
+                                            : label,
+                                      );
+                                      if (ok && context.mounted) {
+                                        Navigator.of(context).pop();
+                                      }
+                                    },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.wellBg,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(color: p.border),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.add_circle_outline_rounded,
+                                      size: 20,
+                                      color: p.accent,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            label,
+                                            style: p.bodyStyle(
+                                              size: 13,
+                                              weight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          Text(
+                                            r.device.remoteId.str,
+                                            style: p.monoStyle(
+                                              size: 10.5,
+                                              color: p.muted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    _SignalBars(rssi: r.rssi, color: p.info),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
             ],
           ),
         );
