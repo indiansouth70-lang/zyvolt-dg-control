@@ -39,7 +39,7 @@ class ControllerTelemetry {
     required this.serviceIntervalHours,
   });
 
-  factory ControllerTelemetry.offline({String deviceName = 'ZYNVO-DG-01'}) {
+  factory ControllerTelemetry.offline({String deviceName = 'No Controller'}) {
     return ControllerTelemetry(
       connected: false,
       deviceName: deviceName,
