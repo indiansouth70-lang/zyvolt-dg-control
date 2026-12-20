@@ -104,7 +104,7 @@ class BleControllerService extends ChangeNotifier {
   bool _isConnecting = false;
   bool get isConnecting => _isConnecting;
 
-  String _lastDeviceName = 'ZYNVO-DG-01';
+  String _lastDeviceName = 'No Controller';
   String get lastDeviceName => _lastDeviceName;
 
   final List<ScanResult> _scanResults = [];
