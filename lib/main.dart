@@ -317,7 +317,7 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
             // Floating Transient Toast Pill
             if (_visibleToast != null)
               Positioned(
-                top: 66,
+                bottom: MediaQuery.of(context).padding.bottom + 86,
                 left: 24,
                 right: 24,
                 child: IgnorePointer(
