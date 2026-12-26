@@ -21,6 +21,47 @@ class FaultsScreen extends StatefulWidget {
 class _FaultsScreenState extends State<FaultsScreen> {
   _LogTab _tab = _LogTab.faults;
 
+  Future<void> _confirmClearLogs() async {
+    final p = ZynvoPalette.of(context);
+    final faultsOnly = _tab == _LogTab.faults;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: p.borderStrong),
+        ),
+        title: Text(
+          faultsOnly ? 'Clear Fault Log' : 'Clear Event Log',
+          style: p.displayStyle(size: 16, weight: FontWeight.w600),
+        ),
+        content: Text(
+          faultsOnly
+              ? 'Remove all saved fault records from this phone?'
+              : 'Remove all saved event and fault records from this phone?',
+          style: p.bodyStyle(size: 13, color: p.textSec),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              'Clear',
+              style: p.bodyStyle(color: p.danger, weight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await widget.ble.clearEventLogs(faultsOnly: faultsOnly);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
@@ -34,9 +75,44 @@ class _FaultsScreenState extends State<FaultsScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: Text(
-            'Diagnostics',
-            style: p.displayStyle(size: 20, weight: FontWeight.w600),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Diagnostics',
+                style: p.displayStyle(size: 20, weight: FontWeight.w600),
+              ),
+              if (items.isNotEmpty)
+                GestureDetector(
+                  onTap: _confirmClearLogs,
+                  child: Container(
+                    height: 30,
+                    padding: const EdgeInsets.symmetric(horizontal: 11),
+                    decoration: BoxDecoration(
+                      color: p.isDark
+                          ? Colors.white.withAlpha(15)
+                          : const Color(0xFF121316).withAlpha(15),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.delete_outline_rounded,
+                          size: 13.5,
+                          color: p.textSec,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Clear',
+                          style: p.bodyStyle(size: 11.5, color: p.textSec),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -89,20 +165,24 @@ class _FaultsScreenState extends State<FaultsScreen> {
                 ),
                 const SizedBox(height: 14),
                 GestureDetector(
-                  onTap: () => widget.ble.clearFaults(),
-                  child: Container(
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: p.danger,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Center(
-                      child: Text(
-                        'Acknowledge & Clear Fault',
-                        style: p.bodyStyle(
-                          size: 13,
-                          weight: FontWeight.w600,
-                          color: Colors.white,
+                  onTap: t.connected ? () => widget.ble.clearFaults() : null,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: t.connected ? 1.0 : 0.45,
+                    child: Container(
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: p.danger,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Center(
+                        child: Text(
+                          'Acknowledge & Clear Fault',
+                          style: p.bodyStyle(
+                            size: 13,
+                            weight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
@@ -209,8 +289,8 @@ class _FaultsScreenState extends State<FaultsScreen> {
                         ),
                       ),
                       Text(
-                        item.timeString,
-                        style: p.monoStyle(size: 11, color: p.muted),
+                        item.dateTimeShort,
+                        style: p.monoStyle(size: 10.5, color: p.muted),
                       ),
                     ],
                   ),
@@ -233,12 +313,13 @@ class AboutScreen extends StatefulWidget {
 }
 
 class _AboutScreenState extends State<AboutScreen> {
-  String _appVersion = '2.0.0';
+  String _appVersion = '2.0.1';
   bool _checkingOta = false;
   bool _downloading = false;
   double _downloadProgress = 0.0;
   OtaUpdateInfo? _otaInfo;
   String? _otaStatusText;
+  bool _otaIsError = false;
 
   @override
   void initState() {
@@ -259,19 +340,24 @@ class _AboutScreenState extends State<AboutScreen> {
     setState(() {
       _checkingOta = true;
       _otaStatusText = null;
+      _otaIsError = false;
     });
     try {
       final info = await widget.ble.checkForOtaUpdate();
       if (!mounted) return;
       setState(() {
         _otaInfo = info;
+        _otaIsError = false;
         _otaStatusText = info.updateAvailable
             ? 'v${info.latestVersion} available'
             : 'Up to date (v${info.currentVersion})';
       });
     } catch (_) {
       if (mounted) {
-        setState(() => _otaStatusText = 'Update check failed');
+        setState(() {
+          _otaIsError = true;
+          _otaStatusText = 'Update check failed — check internet';
+        });
       }
     } finally {
       if (mounted) setState(() => _checkingOta = false);
@@ -284,6 +370,7 @@ class _AboutScreenState extends State<AboutScreen> {
     setState(() {
       _downloading = true;
       _downloadProgress = 0;
+      _otaIsError = false;
     });
     try {
       await widget.ble.downloadAndInstallApk(
@@ -292,9 +379,12 @@ class _AboutScreenState extends State<AboutScreen> {
           if (mounted) setState(() => _downloadProgress = prog);
         },
       );
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        setState(() => _otaStatusText = 'Download failed');
+        setState(() {
+          _otaIsError = true;
+          _otaStatusText = 'Download failed: ${e.toString().replaceFirst('Exception: ', '')}';
+        });
       }
     } finally {
       if (mounted) setState(() => _downloading = false);
@@ -398,7 +488,11 @@ class _AboutScreenState extends State<AboutScreen> {
                   _otaStatusText!,
                   style: p.bodyStyle(
                     size: 12.5,
-                    color: (_otaInfo?.updateAvailable ?? false) ? p.accent : p.ok,
+                    color: _otaIsError
+                        ? p.danger
+                        : (_otaInfo?.updateAvailable ?? false)
+                            ? p.accent
+                            : p.ok,
                   ),
                 ),
               ],

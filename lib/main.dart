@@ -55,35 +55,36 @@ class _ZynvoAppState extends State<ZynvoApp> {
 
   @override
   Widget build(BuildContext context) {
-    SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: _isDark ? Brightness.light : Brightness.dark,
-        systemNavigationBarColor:
-            _isDark ? ZynvoPalette.dark.bg : ZynvoPalette.light.bg,
-        systemNavigationBarIconBrightness:
-            _isDark ? Brightness.light : Brightness.dark,
-      ),
+    final overlayStyle = SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: _isDark ? Brightness.light : Brightness.dark,
+      systemNavigationBarColor:
+          _isDark ? ZynvoPalette.dark.bg : ZynvoPalette.light.bg,
+      systemNavigationBarIconBrightness:
+          _isDark ? Brightness.light : Brightness.dark,
     );
 
-    return MaterialApp(
-      title: 'ZYNVO',
-      debugShowCheckedModeBanner: false,
-      theme: ZynvoTheme.build(false),
-      darkTheme: ZynvoTheme.build(true),
-      themeMode: _isDark ? ThemeMode.dark : ThemeMode.light,
-      home: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 380),
-        child: _showSplash
-            ? SplashScreen(
-                key: const ValueKey('splash'),
-                onComplete: () => setState(() => _showSplash = false),
-              )
-            : ZynvoShell(
-                key: const ValueKey('shell'),
-                isDark: _isDark,
-                onToggleTheme: _toggleTheme,
-              ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: MaterialApp(
+        title: 'ZYNVO',
+        debugShowCheckedModeBanner: false,
+        theme: ZynvoTheme.build(false),
+        darkTheme: ZynvoTheme.build(true),
+        themeMode: _isDark ? ThemeMode.dark : ThemeMode.light,
+        home: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 380),
+          child: _showSplash
+              ? SplashScreen(
+                  key: const ValueKey('splash'),
+                  onComplete: () => setState(() => _showSplash = false),
+                )
+              : ZynvoShell(
+                  key: const ValueKey('shell'),
+                  isDark: _isDark,
+                  onToggleTheme: _toggleTheme,
+                ),
+        ),
       ),
     );
   }
@@ -110,21 +111,91 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
   int _lastToastNonce = 0;
   String? _visibleToast;
   Timer? _toastTimer;
+  Timer? _otaTimer;
+  bool _startupOtaChecked = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _ble.addListener(_onBleUpdate);
+    _otaTimer = Timer(const Duration(seconds: 3), _checkStartupOta);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _toastTimer?.cancel();
+    _otaTimer?.cancel();
     _ble.removeListener(_onBleUpdate);
     _ble.dispose();
     super.dispose();
+  }
+
+  Future<void> _checkStartupOta() async {
+    if (_startupOtaChecked || !mounted) return;
+    _startupOtaChecked = true;
+    try {
+      final info = await _ble.checkForOtaUpdate();
+      if (!mounted || !info.updateAvailable) return;
+      final p = ZynvoPalette.of(context);
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: !info.force,
+        builder: (ctx) => PopScope(
+          canPop: !info.force,
+          child: AlertDialog(
+            backgroundColor: p.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(
+                color: info.force ? p.danger : p.borderStrong,
+              ),
+            ),
+            title: Text(
+              info.force ? 'Update Required' : 'Update Available',
+              style: p.displayStyle(size: 16, weight: FontWeight.w600),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ZYNVO v${info.latestVersion} is available (installed v${info.currentVersion}).',
+                  style: p.bodyStyle(size: 13, color: p.textSec),
+                ),
+                if (info.notes.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    info.notes,
+                    style: p.bodyStyle(size: 12, color: p.muted),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              if (!info.force)
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: Text('Later', style: p.bodyStyle(color: p.muted)),
+                ),
+              TextButton(
+                onPressed: () {
+                  if (!info.force) Navigator.of(ctx).pop();
+                  _selectTab(3);
+                },
+                child: Text(
+                  'Open Updates',
+                  style: p.bodyStyle(color: p.accent, weight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } catch (_) {
+      // Silent startup check ignores offline / transient network failures.
+    }
   }
 
   @override
@@ -572,55 +643,13 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
   }
 
   Future<String?> _promptControllerName(String initialName, String title) async {
-    final p = ZynvoPalette.of(context);
-    final ctrl = TextEditingController(text: initialName);
-    final result = await showDialog<String>(
+    return showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: p.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: p.borderStrong),
-        ),
-        title: Text(title, style: p.displayStyle(size: 16, weight: FontWeight.w600)),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: p.bodyStyle(size: 14),
-          decoration: InputDecoration(
-            hintText: 'Controller Name',
-            hintStyle: p.bodyStyle(size: 13, color: p.muted),
-            filled: true,
-            fillColor: p.wellBg,
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(color: p.border),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(color: p.accent),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(null),
-            child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: Text(
-              'Save',
-              style: p.bodyStyle(color: p.accent, weight: FontWeight.w600),
-            ),
-          ),
-        ],
+      builder: (_) => _NamePromptDialog(
+        initialName: initialName,
+        title: title,
       ),
     );
-    ctrl.dispose();
-    return result;
   }
 
   Future<void> _confirmDelete(SavedController unit) async {
@@ -981,6 +1010,8 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
                               onTap: widget.ble.isConnecting
                                   ? null
                                   : () async {
+                                      await widget.ble.stopScan();
+                                      if (!mounted) return;
                                       final chosenName =
                                           await _promptControllerName(
                                         label,
@@ -992,6 +1023,7 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
                                         customName: chosenName.isNotEmpty
                                             ? chosenName
                                             : label,
+                                        fallbackBleName: label,
                                       );
                                       if (ok && context.mounted) {
                                         Navigator.of(context).pop();
@@ -1049,6 +1081,85 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
           ),
         );
       },
+    );
+  }
+}
+
+class _NamePromptDialog extends StatefulWidget {
+  final String initialName;
+  final String title;
+
+  const _NamePromptDialog({
+    required this.initialName,
+    required this.title,
+  });
+
+  @override
+  State<_NamePromptDialog> createState() => _NamePromptDialogState();
+}
+
+class _NamePromptDialogState extends State<_NamePromptDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ZynvoPalette.of(context);
+    return AlertDialog(
+      backgroundColor: p.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: p.borderStrong),
+      ),
+      title: Text(
+        widget.title,
+        style: p.displayStyle(size: 16, weight: FontWeight.w600),
+      ),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        style: p.bodyStyle(size: 14),
+        decoration: InputDecoration(
+          hintText: 'Controller Name',
+          hintStyle: p.bodyStyle(size: 13, color: p.muted),
+          filled: true,
+          fillColor: p.wellBg,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: p.border),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: p.accent),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          child: Text(
+            'Save',
+            style: p.bodyStyle(color: p.accent, weight: FontWeight.w600),
+          ),
+        ),
+      ],
     );
   }
 }

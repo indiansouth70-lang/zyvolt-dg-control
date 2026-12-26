@@ -91,6 +91,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _confirmResetDefaults() async {
+    final p = ZynvoPalette.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: p.borderStrong),
+        ),
+        title: Text(
+          'Restore Defaults',
+          style: p.displayStyle(size: 16, weight: FontWeight.w600),
+        ),
+        content: Text(
+          'Reset all timers, limits, and protection toggles to default values? Tap Save afterwards to apply to the controller.',
+          style: p.bodyStyle(size: 13, color: p.textSec),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              'Restore',
+              style: p.bodyStyle(color: p.accent, weight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      widget.ble.restoreDefaultSettings();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
@@ -459,7 +497,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       const SizedBox(width: 8),
                       GestureDetector(
-                        onTap: _newPinCtrl.text.length == 4
+                        onTap: (!widget.ble.isUpdatingPin &&
+                                _newPinCtrl.text.length == 4)
                             ? () async {
                                 final ok = await widget.ble
                                     .changeControllerPin(_newPinCtrl.text);
@@ -473,7 +512,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           height: 32,
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           decoration: BoxDecoration(
-                            color: _newPinCtrl.text.length == 4
+                            color: (!widget.ble.isUpdatingPin &&
+                                    _newPinCtrl.text.length == 4)
                                 ? p.accent
                                 : p.isDark
                                     ? Colors.white.withAlpha(18)
@@ -481,16 +521,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Center(
-                            child: Text(
-                              'Set',
-                              style: p.bodyStyle(
-                                size: 11.5,
-                                weight: FontWeight.w600,
-                                color: _newPinCtrl.text.length == 4
-                                    ? p.onAccent
-                                    : p.textSec,
-                              ),
-                            ),
+                            child: widget.ble.isUpdatingPin
+                                ? SizedBox(
+                                    width: 12,
+                                    height: 12,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 1.8,
+                                      color: p.textSec,
+                                    ),
+                                  )
+                                : Text(
+                                    'Set',
+                                    style: p.bodyStyle(
+                                      size: 11.5,
+                                      weight: FontWeight.w600,
+                                      color: _newPinCtrl.text.length == 4
+                                          ? p.onAccent
+                                          : p.textSec,
+                                    ),
+                                  ),
                           ),
                         ),
                       ),
@@ -513,22 +562,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                       GestureDetector(
-                        onTap: _confirmPinReset,
-                        child: Container(
-                          height: 30,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          decoration: BoxDecoration(
-                            color: p.danger.withAlpha(24),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: p.danger.withAlpha(90)),
-                          ),
-                          child: Center(
-                            child: Text(
-                              'Reset',
-                              style: p.bodyStyle(
-                                size: 11.5,
-                                weight: FontWeight.w600,
-                                color: p.danger,
+                        onTap: widget.ble.isUpdatingPin ? null : _confirmPinReset,
+                        child: AnimatedOpacity(
+                          duration: const Duration(milliseconds: 180),
+                          opacity: widget.ble.isUpdatingPin ? 0.5 : 1.0,
+                          child: Container(
+                            height: 30,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: p.danger.withAlpha(24),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: p.danger.withAlpha(90)),
+                            ),
+                            child: Center(
+                              child: Text(
+                                'Reset',
+                                style: p.bodyStyle(
+                                  size: 11.5,
+                                  weight: FontWeight.w600,
+                                  color: p.danger,
+                                ),
                               ),
                             ),
                           ),
@@ -548,7 +601,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Row(
           children: [
             GestureDetector(
-              onTap: () => widget.ble.restoreDefaultSettings(),
+              onTap: _confirmResetDefaults,
               child: Container(
                 height: 46,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -579,47 +632,59 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: GestureDetector(
-                onTap: _saving
+                onTap: (_saving || !widget.ble.telemetry.connected)
                     ? null
                     : () async {
                         setState(() => _saving = true);
                         await widget.ble.saveSettingsToController();
                         if (mounted) setState(() => _saving = false);
                       },
-                child: Container(
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: p.isDark ? const Color(0xFFF5F7FA) : const Color(0xFF121316),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (_saving)
-                        SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: p.isDark ? const Color(0xFF090B10) : Colors.white,
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 180),
+                  opacity: widget.ble.telemetry.connected ? 1.0 : 0.45,
+                  child: Container(
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: p.isDark
+                          ? const Color(0xFFF5F7FA)
+                          : const Color(0xFF121316),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (_saving)
+                          SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: p.isDark
+                                  ? const Color(0xFF090B10)
+                                  : Colors.white,
+                            ),
+                          )
+                        else
+                          Icon(
+                            Icons.check_rounded,
+                            size: 18,
+                            color: p.isDark
+                                ? const Color(0xFF090B10)
+                                : Colors.white,
                           ),
-                        )
-                      else
-                        Icon(
-                          Icons.check_rounded,
-                          size: 18,
-                          color: p.isDark ? const Color(0xFF090B10) : Colors.white,
+                        const SizedBox(width: 8),
+                        Text(
+                          'Save to Controller',
+                          style: p.bodyStyle(
+                            size: 13,
+                            weight: FontWeight.w600,
+                            color: p.isDark
+                                ? const Color(0xFF090B10)
+                                : Colors.white,
+                          ),
                         ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Save to Controller',
-                        style: p.bodyStyle(
-                          size: 13,
-                          weight: FontWeight.w600,
-                          color: p.isDark ? const Color(0xFF090B10) : Colors.white,
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

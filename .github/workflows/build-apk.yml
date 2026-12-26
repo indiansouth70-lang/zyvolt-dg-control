@@ -1,6 +1,8 @@
 name: Build ZYNVO APK
 
 on:
+  push:
+    branches: [ 'fix/**' ]
   workflow_dispatch:
 
 concurrency:
@@ -14,15 +16,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Fix nested lib folder
-        run: |
-          if [ -d "lib/lib" ]; then
-            mv lib/lib /tmp/zynvo_nested_lib
-            cp -r /tmp/zynvo_nested_lib/* lib/
-            rm -rf /tmp/zynvo_nested_lib
-          fi
-          find lib -maxdepth 3 -name "*.dart"
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -46,6 +39,11 @@ jobs:
 
       - name: Get Flutter packages
         run: flutter pub get
+
+      - name: Run analyzer and unit tests
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
 
       - name: Generate ZYNVO vector icon & splash assets
         run: |

@@ -101,7 +101,8 @@ class _ControlScreenState extends State<ControlScreen> {
         isManual &&
         (isRunningOrCranking || t.engineState == EngineState.cooldown);
 
-    final showStopButton = isRunningOrCranking;
+    final isCooldown = t.engineState == EngineState.cooldown;
+    final showStopButton = isRunningOrCranking || isCooldown;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 108),
@@ -196,7 +197,7 @@ class _ControlScreenState extends State<ControlScreen> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        t.connected && t.hasLiveAc ? '50.0 Hz · Live' : '0.0 Hz · Idle',
+                        t.acStatusLabel,
                         style: p.monoStyle(
                           size: 11,
                           weight: FontWeight.w500,
@@ -205,6 +206,17 @@ class _ControlScreenState extends State<ControlScreen> {
                       ),
                     ],
                   ),
+                  if (t.batteryVoltage != null && t.batteryVoltage! > 0) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      'Batt ${t.batteryVoltage!.toStringAsFixed(1)}V',
+                      style: p.monoStyle(
+                        size: 10.5,
+                        weight: FontWeight.w500,
+                        color: p.textSec,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ],
@@ -404,19 +416,24 @@ class _ControlScreenState extends State<ControlScreen> {
                                 onConfirm: () => widget.ble.resetServiceCounter(),
                               )
                           : null,
-                      child: Text(
-                        t.loadSource == LoadSource.dg
-                            ? 'DG Bus'
-                            : t.loadSource == LoadSource.mains
-                                ? 'Mains Bus'
-                                : 'Reset srv',
-                        style: p.bodyStyle(
-                          size: 11,
-                          weight: FontWeight.w600,
-                          color: t.loadSource == LoadSource.dg
-                              ? p.ok
-                              : p.info,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.refresh_rounded,
+                            size: 12,
+                            color: t.connected ? p.info : p.muted,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Reset srv',
+                            style: p.bodyStyle(
+                              size: 11,
+                              weight: FontWeight.w600,
+                              color: t.connected ? p.info : p.muted,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],

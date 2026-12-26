@@ -22,6 +22,8 @@ class PinAuthResult {
   const PinAuthResult(this.status, this.message);
 }
 
+enum _SaveAckStatus { saved, error, authFailed, timeout }
+
 class SavedController {
   final String deviceId;
   final String bleName;
@@ -62,10 +64,18 @@ class BleControllerService extends ChangeNotifier {
   static const String rxCharUuid = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
   static const String otaVersionUrl =
       'https://raw.githubusercontent.com/indiansouth70-lang/zyvolt-updates/main/version.json';
+  static const String _trustedOtaHost = 'github.com';
+  static const String _trustedOtaPathPrefix =
+      '/indiansouth70-lang/zyvolt-updates/releases/';
+  static const int _maxRxBufferChars = 4096;
+  static const int _maxEventLogs = 80;
+  static const int _maxReconnectAttempts = 6;
+  static const String _noControllerLabel = 'No Controller';
 
   static const String _prefLastDeviceId = 'zynvo_last_device_id';
   static const String _prefLastDeviceName = 'zynvo_last_device_name';
   static const String _prefSavedControllers = 'zynvo_saved_controllers_v1';
+  static const String _prefEventLogs = 'zynvo_event_logs_v1';
 
   ControllerTelemetry _telemetry = ControllerTelemetry.offline();
   ControllerTelemetry get telemetry => _telemetry;
@@ -77,6 +87,9 @@ class BleControllerService extends ChangeNotifier {
   String? _connectedDeviceId;
   String? get connectedDeviceId => _connectedDeviceId;
 
+  String? _lastDeviceId;
+  String? get lastDeviceId => _lastDeviceId;
+
   List<ControllerParam> _autoTimers = ZynvoDefaults.autoTimers();
   List<ControllerParam> get autoTimers => List.unmodifiable(_autoTimers);
 
@@ -85,6 +98,12 @@ class BleControllerService extends ChangeNotifier {
 
   List<ControllerParam> _limitParams = ZynvoDefaults.limitParams();
   List<ControllerParam> get limitParams => List.unmodifiable(_limitParams);
+
+  // Preserves hidden "DG Run Detect Delay" when talking to 9/8-field firmware.
+  bool _usesLegacy9AutoFormat = false;
+  bool _usesLegacy8ManFormat = false;
+  int _autoRunDetectDelay = 3;
+  int _manualRunDetectDelay = 3;
 
   bool _openWireProtection = true;
   bool get openWireProtection => _openWireProtection;
@@ -104,7 +123,13 @@ class BleControllerService extends ChangeNotifier {
   bool _isConnecting = false;
   bool get isConnecting => _isConnecting;
 
-  String _lastDeviceName = 'No Controller';
+  bool _isSavingSettings = false;
+  bool get isSavingSettings => _isSavingSettings;
+
+  bool _isUpdatingPin = false;
+  bool get isUpdatingPin => _isUpdatingPin;
+
+  String _lastDeviceName = _noControllerLabel;
   String get lastDeviceName => _lastDeviceName;
 
   final List<ScanResult> _scanResults = [];
@@ -124,39 +149,125 @@ class BleControllerService extends ChangeNotifier {
   StreamSubscription<BluetoothConnectionState>? _connSub;
   StreamSubscription<List<int>>? _rxSub;
   Timer? _rssiTimer;
+  Timer? _reconnectTimer;
+
+  bool _disposed = false;
+  bool _manualDisconnect = false;
+  int _reconnectAttempts = 0;
 
   String _rxBuffer = '';
   int _lastFaultCode = 0;
+  String? _lastFaultDeviceId;
 
   Completer<PinAuthResult>? _authCompleter;
   Completer<bool>? _pinChangeCompleter;
-  Completer<bool>? _settingsSaveCompleter;
+  Completer<_SaveAckStatus>? _settingsSaveCompleter;
 
   String? _toastMessage;
   String? get toastMessage => _toastMessage;
   int _toastNonce = 0;
   int get toastNonce => _toastNonce;
 
-  BleControllerService() {
-    _loadSavedData();
+  BleControllerService({bool autoLoad = true}) {
+    if (autoLoad) {
+      _loadSavedData();
+    }
+  }
+
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
   Future<void> _loadSavedData() async {
     final prefs = await SharedPreferences.getInstance();
-    _lastDeviceName = prefs.getString(_prefLastDeviceName) ?? 'ZYNVO-DG-01';
+    if (_disposed) return;
+
     final rawList = prefs.getString(_prefSavedControllers);
     if (rawList != null && rawList.isNotEmpty) {
       try {
-        final decoded = jsonDecode(rawList) as List<dynamic>;
-        _savedControllers = decoded
-            .whereType<Map<String, dynamic>>()
-            .map(SavedController.fromJson)
-            .where((c) => c.deviceId.isNotEmpty)
-            .toList();
+        final decoded = jsonDecode(rawList);
+        if (decoded is List<dynamic>) {
+          _savedControllers = decoded
+              .whereType<Map<String, dynamic>>()
+              .map(SavedController.fromJson)
+              .where((c) => c.deviceId.isNotEmpty)
+              .toList();
+        }
       } catch (_) {}
     }
+
+    final rawEvents = prefs.getString(_prefEventLogs);
+    if (rawEvents != null && rawEvents.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawEvents);
+        if (decoded is List<dynamic>) {
+          _events
+            ..clear()
+            ..addAll(
+              decoded
+                  .whereType<Map<String, dynamic>>()
+                  .map(ControllerEventLog.fromJson)
+                  .take(_maxEventLogs),
+            );
+        }
+      } catch (_) {}
+    }
+
+    final savedId = prefs.getString(_prefLastDeviceId);
+    final savedName = prefs.getString(_prefLastDeviceName);
+
+    if (savedId != null &&
+        savedId.isNotEmpty &&
+        _savedControllers.any((c) => c.deviceId == savedId)) {
+      _lastDeviceId = savedId;
+      _lastDeviceName = (savedName != null && savedName.trim().isNotEmpty)
+          ? savedName.trim()
+          : _savedControllers
+              .firstWhere((c) => c.deviceId == savedId)
+              .customName;
+    } else if (_savedControllers.isNotEmpty) {
+      _lastDeviceId = _savedControllers.first.deviceId;
+      _lastDeviceName = _savedControllers.first.customName;
+    } else {
+      _lastDeviceId = null;
+      _lastDeviceName = _noControllerLabel;
+    }
+
     _telemetry = _telemetry.copyWith(deviceName: _lastDeviceName);
-    notifyListeners();
+    _safeNotify();
+
+    // Silent auto-reconnect only if permissions are already granted and BT is on.
+    unawaited(_trySilentStartupReconnect());
+  }
+
+  Future<void> _trySilentStartupReconnect() async {
+    if (_disposed || _manualDisconnect || _lastDeviceId == null) return;
+    if (_telemetry.connected || _isConnecting) return;
+
+    try {
+      if (Platform.isAndroid) {
+        final scanGranted = await Permission.bluetoothScan.isGranted;
+        final connGranted = await Permission.bluetoothConnect.isGranted;
+        if (!scanGranted || !connGranted) return;
+      }
+
+      final state = await _waitForAdapterState();
+      if (state != BluetoothAdapterState.on || _disposed) return;
+
+      final idx =
+          _savedControllers.indexWhere((c) => c.deviceId == _lastDeviceId);
+      if (idx < 0) return;
+
+      final unit = _savedControllers[idx];
+      await connectToDevice(
+        BluetoothDevice.fromId(unit.deviceId),
+        customName: unit.customName,
+        fallbackBleName: unit.bleName,
+        silentOnFailure: true,
+      );
+    } catch (_) {}
   }
 
   Future<void> _persistSavedControllers() async {
@@ -164,6 +275,25 @@ class BleControllerService extends ChangeNotifier {
     final encoded =
         jsonEncode(_savedControllers.map((c) => c.toJson()).toList());
     await prefs.setString(_prefSavedControllers, encoded);
+  }
+
+  Future<void> _persistEvents() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = jsonEncode(_events.map((e) => e.toJson()).toList());
+      await prefs.setString(_prefEventLogs, encoded);
+    } catch (_) {}
+  }
+
+  Future<void> clearEventLogs({bool faultsOnly = false}) async {
+    if (faultsOnly) {
+      _events.removeWhere((e) => e.isFault);
+    } else {
+      _events.clear();
+    }
+    await _persistEvents();
+    _emitToast(faultsOnly ? 'Fault log cleared' : 'Event log cleared');
+    _safeNotify();
   }
 
   Future<void> addOrUpdateSavedController({
@@ -186,12 +316,14 @@ class BleControllerService extends ChangeNotifier {
         ),
       );
     }
-    if (_connectedDeviceId == deviceId) {
+    if (_connectedDeviceId == deviceId || _lastDeviceId == deviceId) {
       _lastDeviceName = trimmed;
       _telemetry = _telemetry.copyWith(deviceName: trimmed);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefLastDeviceName, trimmed);
     }
     await _persistSavedControllers();
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> renameSavedController(String deviceId, String newName) async {
@@ -200,36 +332,64 @@ class BleControllerService extends ChangeNotifier {
     final idx = _savedControllers.indexWhere((c) => c.deviceId == deviceId);
     if (idx < 0) return;
     _savedControllers[idx] = _savedControllers[idx].copyWith(customName: trimmed);
-    if (_connectedDeviceId == deviceId) {
+    if (_connectedDeviceId == deviceId || _lastDeviceId == deviceId) {
       _lastDeviceName = trimmed;
       _telemetry = _telemetry.copyWith(deviceName: trimmed);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefLastDeviceName, trimmed);
     }
     await _persistSavedControllers();
     _emitToast('Controller renamed');
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> removeSavedController(String deviceId) async {
-    if (_connectedDeviceId == deviceId) {
+    final wasConnected = _connectedDeviceId == deviceId;
+    if (wasConnected) {
       await disconnect(silent: true);
     }
     _savedControllers.removeWhere((c) => c.deviceId == deviceId);
     await _persistSavedControllers();
+
+    if (_lastDeviceId == deviceId || _savedControllers.isEmpty) {
+      _cancelReconnect();
+      final prefs = await SharedPreferences.getInstance();
+      if (_savedControllers.isNotEmpty) {
+        final fallback = _savedControllers.first;
+        _lastDeviceId = fallback.deviceId;
+        _lastDeviceName = fallback.customName;
+        await prefs.setString(_prefLastDeviceId, fallback.deviceId);
+        await prefs.setString(_prefLastDeviceName, fallback.customName);
+      } else {
+        _lastDeviceId = null;
+        _lastDeviceName = _noControllerLabel;
+        await prefs.remove(_prefLastDeviceId);
+        await prefs.remove(_prefLastDeviceName);
+      }
+      if (!_telemetry.connected) {
+        _telemetry = ControllerTelemetry.offline(deviceName: _lastDeviceName);
+      }
+    }
+
     _emitToast('Controller removed');
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<bool> connectToSavedController(SavedController unit) async {
     final permitted = await _ensureBlePermissions();
     if (!permitted) return false;
     final dev = BluetoothDevice.fromId(unit.deviceId);
-    return connectToDevice(dev, customName: unit.customName);
+    return connectToDevice(
+      dev,
+      customName: unit.customName,
+      fallbackBleName: unit.bleName,
+    );
   }
 
   void _emitToast(String msg) {
     _toastMessage = msg;
     _toastNonce++;
-    notifyListeners();
+    _safeNotify();
   }
 
   void _logEvent(String title, String detail, {bool isFault = false}) {
@@ -243,34 +403,58 @@ class BleControllerService extends ChangeNotifier {
         isFault: isFault,
       ),
     );
-    if (_events.length > 60) {
-      _events.removeRange(60, _events.length);
+    if (_events.length > _maxEventLogs) {
+      _events.removeRange(_maxEventLogs, _events.length);
     }
+    unawaited(_persistEvents());
   }
 
   Future<bool> _ensureBlePermissions() async {
     if (!Platform.isAndroid) return true;
+
     final statuses = await [
       Permission.bluetoothScan,
       Permission.bluetoothConnect,
-      Permission.locationWhenInUse,
     ].request();
 
-    final scanOk = statuses[Permission.bluetoothScan]?.isGranted ?? false;
-    final connOk = statuses[Permission.bluetoothConnect]?.isGranted ?? false;
+    final scanStatus = statuses[Permission.bluetoothScan];
+    final connStatus = statuses[Permission.bluetoothConnect];
+    final scanOk = scanStatus?.isGranted ?? false;
+    final connOk = connStatus?.isGranted ?? false;
+
     if (!scanOk || !connOk) {
-      _emitToast('Bluetooth permission required');
-      return false;
+      // On Android 11 and below, location permission is used for BLE scanning.
+      final locStatus = await Permission.locationWhenInUse.request();
+      if (!locStatus.isGranted) {
+        _emitToast('Bluetooth permission required');
+        return false;
+      }
+      return true;
     }
+
     return true;
   }
 
+  Future<BluetoothAdapterState> _waitForAdapterState() async {
+    try {
+      return await FlutterBluePlus.adapterState
+          .where((s) => s != BluetoothAdapterState.unknown)
+          .first
+          .timeout(
+            const Duration(seconds: 3),
+            onTimeout: () => BluetoothAdapterState.off,
+          );
+    } catch (_) {
+      return BluetoothAdapterState.off;
+    }
+  }
+
   Future<void> startScan() async {
-    if (_isScanning) return;
+    if (_isScanning || _disposed) return;
     final permitted = await _ensureBlePermissions();
     if (!permitted) return;
 
-    final state = await FlutterBluePlus.adapterState.first;
+    final state = await _waitForAdapterState();
     if (state != BluetoothAdapterState.on) {
       _emitToast('Turn on Bluetooth');
       return;
@@ -278,7 +462,7 @@ class BleControllerService extends ChangeNotifier {
 
     _scanResults.clear();
     _isScanning = true;
-    notifyListeners();
+    _safeNotify();
 
     await _scanSub?.cancel();
     _scanSub = FlutterBluePlus.scanResults.listen((results) {
@@ -298,7 +482,7 @@ class BleControllerService extends ChangeNotifier {
       _scanResults
         ..clear()
         ..addAll(filtered);
-      notifyListeners();
+      _safeNotify();
     });
 
     try {
@@ -307,7 +491,9 @@ class BleControllerService extends ChangeNotifier {
       _emitToast('Scan failed');
     } finally {
       _isScanning = false;
-      notifyListeners();
+      await _scanSub?.cancel();
+      _scanSub = null;
+      _safeNotify();
     }
   }
 
@@ -321,27 +507,90 @@ class BleControllerService extends ChangeNotifier {
   }
 
   Future<void> stopScan() async {
+    await _scanSub?.cancel();
+    _scanSub = null;
     if (!_isScanning) return;
-    await FlutterBluePlus.stopScan();
+    try {
+      await FlutterBluePlus.stopScan();
+    } catch (_) {}
     _isScanning = false;
-    notifyListeners();
+    _safeNotify();
+  }
+
+  void _cancelReconnect() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _reconnectAttempts = 0;
+  }
+
+  void _scheduleAutoReconnect() {
+    if (_disposed || _manualDisconnect || _lastDeviceId == null) return;
+    if (_reconnectTimer?.isActive ?? false) return;
+
+    _reconnectTimer = Timer.periodic(const Duration(seconds: 8), (timer) async {
+      if (_disposed || _manualDisconnect || _telemetry.connected) {
+        _cancelReconnect();
+        return;
+      }
+      if (_isConnecting) return;
+      if (_reconnectAttempts >= _maxReconnectAttempts) {
+        _cancelReconnect();
+        return;
+      }
+
+      final state = await _waitForAdapterState();
+      if (state != BluetoothAdapterState.on) return;
+
+      final idx =
+          _savedControllers.indexWhere((c) => c.deviceId == _lastDeviceId);
+      if (idx < 0) {
+        _cancelReconnect();
+        return;
+      }
+
+      _reconnectAttempts++;
+      final unit = _savedControllers[idx];
+      await connectToDevice(
+        BluetoothDevice.fromId(unit.deviceId),
+        customName: unit.customName,
+        fallbackBleName: unit.bleName,
+        silentOnFailure: true,
+        preserveReconnectState: true,
+      );
+    });
   }
 
   Future<bool> connectToDevice(
     BluetoothDevice device, {
     String? customName,
+    String? fallbackBleName,
+    bool silentOnFailure = false,
+    bool preserveReconnectState = false,
   }) async {
+    if (_isConnecting || _disposed) return false;
+
     await stopScan();
-    await disconnect(silent: true);
+    if (!preserveReconnectState) {
+      _cancelReconnect();
+    }
+    _manualDisconnect = false;
+    await disconnect(silent: true, keepManualFlag: true, keepReconnectTimer: preserveReconnectState);
 
     _isConnecting = true;
-    notifyListeners();
+    _rxBuffer = '';
+    _safeNotify();
 
     try {
       await device.connect(
         autoConnect: false,
         timeout: const Duration(seconds: 12),
       );
+      if (_disposed) {
+        try {
+          await device.disconnect();
+        } catch (_) {}
+        return false;
+      }
       _device = device;
 
       try {
@@ -366,9 +615,10 @@ class BleControllerService extends ChangeNotifier {
 
       if (foundTx == null || foundRx == null) {
         await device.disconnect();
+        _device = null;
         _isConnecting = false;
-        _emitToast('Incompatible BLE controller');
-        notifyListeners();
+        if (!silentOnFailure) _emitToast('Incompatible BLE controller');
+        _safeNotify();
         return false;
       }
 
@@ -387,9 +637,19 @@ class BleControllerService extends ChangeNotifier {
       });
 
       final id = device.remoteId.str;
-      final bleName = device.platformName.trim().isNotEmpty
-          ? device.platformName.trim()
-          : 'ZYNVO-DG-01';
+      if (_lastFaultDeviceId != id) {
+        _lastFaultCode = 0;
+        _lastFaultDeviceId = id;
+      }
+      _usesLegacy9AutoFormat = false;
+      _usesLegacy8ManFormat = false;
+
+      final platformName = device.platformName.trim();
+      final bleName = platformName.isNotEmpty
+          ? platformName
+          : ((fallbackBleName != null && fallbackBleName.trim().isNotEmpty)
+              ? fallbackBleName.trim()
+              : 'ZYNVO-DG');
 
       final existingIdx = _savedControllers.indexWhere((c) => c.deviceId == id);
       final displayName = (customName != null && customName.trim().isNotEmpty)
@@ -408,7 +668,9 @@ class BleControllerService extends ChangeNotifier {
       await prefs.setString(_prefLastDeviceId, id);
       await prefs.setString(_prefLastDeviceName, displayName);
       _connectedDeviceId = id;
+      _lastDeviceId = id;
       _lastDeviceName = displayName;
+      _cancelReconnect();
 
       _telemetry = _telemetry.copyWith(
         connected: true,
@@ -419,17 +681,22 @@ class BleControllerService extends ChangeNotifier {
       _isConnecting = false;
       _logEvent('BLE Linked', 'Connected to $displayName');
       _emitToast('Connected to $displayName');
-      notifyListeners();
+      _safeNotify();
 
       _startRssiPolling();
       await sendCommand('SYS:STATUS');
       await Future.delayed(const Duration(milliseconds: 180));
-      await sendCommand('SET:GET');
+      if (_telemetry.connected && !_disposed) {
+        await sendCommand('SET:GET');
+      }
       return true;
     } catch (_) {
+      _device = null;
+      _txChar = null;
+      _rxChar = null;
       _isConnecting = false;
-      _emitToast('Connection failed');
-      notifyListeners();
+      if (!silentOnFailure) _emitToast('Connection failed');
+      _safeNotify();
       return false;
     }
   }
@@ -437,35 +704,71 @@ class BleControllerService extends ChangeNotifier {
   void _startRssiPolling() {
     _rssiTimer?.cancel();
     _rssiTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
-      if (_device == null || !_telemetry.connected) return;
+      if (_device == null || !_telemetry.connected || _disposed) return;
       try {
         final rssi = await _device!.readRssi();
         _telemetry = _telemetry.copyWith(rssi: rssi);
-        notifyListeners();
+        _safeNotify();
       } catch (_) {}
     });
+  }
+
+  void _failPendingCompleters() {
+    _completeAuth(
+      const PinAuthResult(PinAuthStatus.notConnected, 'Controller disconnected'),
+    );
+    if (_pinChangeCompleter != null && !_pinChangeCompleter!.isCompleted) {
+      _pinChangeCompleter!.complete(false);
+    }
+    if (_settingsSaveCompleter != null &&
+        !_settingsSaveCompleter!.isCompleted) {
+      _settingsSaveCompleter!.complete(_SaveAckStatus.error);
+    }
   }
 
   void _handleUnexpectedDisconnect() {
     _rssiTimer?.cancel();
     _rxSub?.cancel();
+    _rxSub = null;
     _txChar = null;
     _rxChar = null;
     _device = null;
     _connectedDeviceId = null;
+    _rxBuffer = '';
+    _failPendingCompleters();
     lockSettings(silent: true);
+
     if (_telemetry.connected) {
       _logEvent('BLE Disconnected', _telemetry.deviceName);
       _emitToast('Controller disconnected');
     }
     _telemetry = ControllerTelemetry.offline(deviceName: _lastDeviceName);
-    notifyListeners();
+    _safeNotify();
+
+    if (!_manualDisconnect) {
+      _scheduleAutoReconnect();
+    }
   }
 
-  Future<void> disconnect({bool silent = false}) async {
+  Future<void> disconnect({
+    bool silent = false,
+    bool keepManualFlag = false,
+    bool keepReconnectTimer = false,
+  }) async {
+    if (!keepManualFlag) {
+      _manualDisconnect = true;
+    }
+    if (!keepReconnectTimer) {
+      _cancelReconnect();
+    }
+
     _rssiTimer?.cancel();
     await _connSub?.cancel();
+    _connSub = null;
     await _rxSub?.cancel();
+    _rxSub = null;
+    _rxBuffer = '';
+    _failPendingCompleters();
     lockSettings(silent: true);
 
     if (_device != null) {
@@ -477,21 +780,28 @@ class BleControllerService extends ChangeNotifier {
     _txChar = null;
     _rxChar = null;
     _connectedDeviceId = null;
+
+    if (!keepManualFlag) {
+      _lastFaultCode = 0;
+    }
+
     _telemetry = ControllerTelemetry.offline(deviceName: _lastDeviceName);
     if (!silent) {
       _logEvent('BLE Disconnected', 'Disconnected manually');
       _emitToast('Disconnected');
     }
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<bool> sendCommand(String cmd) async {
+    final clean = cmd.replaceAll(RegExp(r'[\r\n]'), '').trim();
+    if (clean.isEmpty) return false;
     if (_txChar == null || !_telemetry.connected) {
       _emitToast('Controller offline');
       return false;
     }
     try {
-      final bytes = utf8.encode('${cmd.trim()}\n');
+      final bytes = utf8.encode('$clean\n');
       final supportsWithoutResp = _txChar!.properties.writeWithoutResponse;
       await _txChar!.write(bytes, withoutResponse: supportsWithoutResp);
       return true;
@@ -548,7 +858,7 @@ class BleControllerService extends ChangeNotifier {
       _telemetry = _telemetry.copyWith(serviceUsedMinutes: 0);
       _logEvent('Service Reset', 'Controller service timer cleared');
       _emitToast('Service counter reset');
-      notifyListeners();
+      _safeNotify();
     }
   }
 
@@ -559,7 +869,7 @@ class BleControllerService extends ChangeNotifier {
       _telemetry = _telemetry.copyWith(runMinutes: 0);
       _logEvent('Runtime Reset', 'Controller runtime log cleared');
       _emitToast('Runtime log reset');
-      notifyListeners();
+      _safeNotify();
     }
   }
 
@@ -572,7 +882,13 @@ class BleControllerService extends ChangeNotifier {
         'Connect controller to unlock',
       );
     }
+    if (!RegExp(r'^\d{4}$').hasMatch(pin)) {
+      return const PinAuthResult(PinAuthStatus.badPin, 'Enter 4-digit PIN');
+    }
 
+    _completeAuth(
+      const PinAuthResult(PinAuthStatus.timeout, 'Verification cancelled'),
+    );
     _authCompleter = Completer<PinAuthResult>();
     final sent = await sendCommand('AUTH:$pin');
     if (!sent) {
@@ -594,7 +910,7 @@ class BleControllerService extends ChangeNotifier {
       if (result.status == PinAuthStatus.ok) {
         _settingsUnlocked = true;
         _sessionVerifiedPin = pin;
-        notifyListeners();
+        _safeNotify();
         await sendCommand('SET:GET');
       }
       return result;
@@ -609,22 +925,26 @@ class BleControllerService extends ChangeNotifier {
     _sessionVerifiedPin = null;
     if (wasUnlocked) {
       if (!silent) _emitToast('Settings locked');
-      notifyListeners();
+      _safeNotify();
     }
   }
 
   Future<bool> changeControllerPin(String newPin) async {
+    if (_isUpdatingPin) return false;
     if (!_settingsUnlocked || _sessionVerifiedPin == null) return false;
-    if (newPin.length != 4) return false;
-
-    _pinChangeCompleter = Completer<bool>();
-    final sent = await sendCommand('PIN:SET:$_sessionVerifiedPin:$newPin');
-    if (!sent) {
-      _pinChangeCompleter = null;
+    if (!RegExp(r'^\d{4}$').hasMatch(newPin)) {
+      _emitToast('PIN must be 4 digits');
       return false;
     }
 
+    _isUpdatingPin = true;
+    _pinChangeCompleter = Completer<bool>();
+    _safeNotify();
+
     try {
+      final sent = await sendCommand('PIN:SET:$_sessionVerifiedPin:$newPin');
+      if (!sent) return false;
+
       final ok = await _pinChangeCompleter!.future.timeout(
         const Duration(seconds: 4),
         onTimeout: () => false,
@@ -633,27 +953,29 @@ class BleControllerService extends ChangeNotifier {
         _sessionVerifiedPin = newPin;
         _logEvent('PIN Updated', 'Controller password updated');
         _emitToast('Controller PIN updated');
-        notifyListeners();
       } else {
         _emitToast('PIN update rejected');
       }
       return ok;
     } finally {
       _pinChangeCompleter = null;
+      _isUpdatingPin = false;
+      _safeNotify();
     }
   }
 
   Future<bool> resetControllerPinToDefault() async {
+    if (_isUpdatingPin) return false;
     if (!_settingsUnlocked || _sessionVerifiedPin == null) return false;
 
+    _isUpdatingPin = true;
     _pinChangeCompleter = Completer<bool>();
-    final sent = await sendCommand('PIN:RESET:$_sessionVerifiedPin');
-    if (!sent) {
-      _pinChangeCompleter = null;
-      return false;
-    }
+    _safeNotify();
 
     try {
+      final sent = await sendCommand('PIN:RESET:$_sessionVerifiedPin');
+      if (!sent) return false;
+
       final ok = await _pinChangeCompleter!.future.timeout(
         const Duration(seconds: 4),
         onTimeout: () => false,
@@ -662,13 +984,14 @@ class BleControllerService extends ChangeNotifier {
         _sessionVerifiedPin = '9800';
         _logEvent('PIN Reset', 'Controller password reset to 9800');
         _emitToast('PIN reset to 9800');
-        notifyListeners();
       } else {
         _emitToast('PIN reset failed');
       }
       return ok;
     } finally {
       _pinChangeCompleter = null;
+      _isUpdatingPin = false;
+      _safeNotify();
     }
   }
 
@@ -678,14 +1001,14 @@ class BleControllerService extends ChangeNotifier {
     _autoTimers = _autoTimers
         .map((p) => p.id == id ? p.copyWith(value: value.clamp(p.min, p.max)) : p)
         .toList();
-    notifyListeners();
+    _safeNotify();
   }
 
   void updateManualParam(String id, int value) {
     _manualTimers = _manualTimers
         .map((p) => p.id == id ? p.copyWith(value: value.clamp(p.min, p.max)) : p)
         .toList();
-    notifyListeners();
+    _safeNotify();
   }
 
   void updateLimitParam(String id, int value) {
@@ -695,30 +1018,85 @@ class BleControllerService extends ChangeNotifier {
     if (id == 'service_int') {
       _telemetry = _telemetry.copyWith(serviceIntervalHours: value);
     }
-    notifyListeners();
+    _safeNotify();
   }
 
   void setOpenWireProtection(bool enabled) {
     _openWireProtection = enabled;
-    notifyListeners();
+    _safeNotify();
   }
 
   void setFaultBuzzerAlarm(bool enabled) {
     _faultBuzzerAlarm = enabled;
-    notifyListeners();
+    _safeNotify();
   }
 
   void restoreDefaultSettings() {
     _autoTimers = ZynvoDefaults.autoTimers();
     _manualTimers = ZynvoDefaults.manualTimers();
     _limitParams = ZynvoDefaults.limitParams();
+    _autoRunDetectDelay = 3;
+    _manualRunDetectDelay = 3;
     _openWireProtection = true;
     _faultBuzzerAlarm = true;
-    _emitToast('Defaults restored');
-    notifyListeners();
+    _emitToast('Defaults restored (tap Save to apply)');
+    _safeNotify();
+  }
+
+  Future<_SaveAckStatus> _sendSettingsCommandAndWait(String command) async {
+    _settingsSaveCompleter = Completer<_SaveAckStatus>();
+    final sent = await sendCommand(command);
+    if (!sent) {
+      _settingsSaveCompleter = null;
+      return _SaveAckStatus.error;
+    }
+    try {
+      return await _settingsSaveCompleter!.future.timeout(
+        const Duration(seconds: 4),
+        onTimeout: () => _SaveAckStatus.timeout,
+      );
+    } finally {
+      _settingsSaveCompleter = null;
+    }
+  }
+
+  List<int> _buildAutoPayloadValues() {
+    final base = _autoTimers.map((e) => e.value).toList();
+    if (_usesLegacy9AutoFormat && base.length == 8) {
+      return [
+        base[0],
+        base[1],
+        base[2],
+        base[3],
+        _autoRunDetectDelay,
+        base[4],
+        base[5],
+        base[6],
+        base[7],
+      ];
+    }
+    return base;
+  }
+
+  List<int> _buildManualPayloadValues() {
+    final base = _manualTimers.map((e) => e.value).toList();
+    if (_usesLegacy8ManFormat && base.length == 7) {
+      return [
+        base[0],
+        base[1],
+        base[2],
+        base[3],
+        _manualRunDetectDelay,
+        base[4],
+        base[5],
+        base[6],
+      ];
+    }
+    return base;
   }
 
   Future<bool> saveSettingsToController() async {
+    if (_isSavingSettings) return false;
     if (!_settingsUnlocked || _sessionVerifiedPin == null) {
       _emitToast('Unlock settings first');
       return false;
@@ -728,48 +1106,109 @@ class BleControllerService extends ChangeNotifier {
       return false;
     }
 
-    final pin = _sessionVerifiedPin!;
-    final autoCsv = _autoTimers.map((e) => e.value).join(',');
-    final manCsv = _manualTimers.map((e) => e.value).join(',');
-    final limCsv = _limitParams.map((e) => e.value).join(',');
-    final ow = _openWireProtection ? 1 : 0;
-    final bz = _faultBuzzerAlarm ? 1 : 0;
-
-    _settingsSaveCompleter = Completer<bool>();
-    await sendCommand('SET:AUTO:$pin:$autoCsv');
-    await Future.delayed(const Duration(milliseconds: 140));
-    await sendCommand('SET:MAN:$pin:$manCsv');
-    await Future.delayed(const Duration(milliseconds: 140));
-    await sendCommand('SET:LIM:$pin:$limCsv,$ow,$bz');
+    _isSavingSettings = true;
+    _safeNotify();
 
     try {
-      final ok = await _settingsSaveCompleter!.future.timeout(
-        const Duration(seconds: 4),
-        onTimeout: () => true,
-      );
+      final pin = _sessionVerifiedPin!;
+      final autoCsv = _buildAutoPayloadValues().join(',');
+      final manCsv = _buildManualPayloadValues().join(',');
+      final limCsv = _limitParams.map((e) => e.value).join(',');
+      final ow = _openWireProtection ? 1 : 0;
+      final bz = _faultBuzzerAlarm ? 1 : 0;
+
+      final autoRes = await _sendSettingsCommandAndWait('SET:AUTO:$pin:$autoCsv');
+      if (autoRes != _SaveAckStatus.saved) {
+        _emitToast(_saveStatusMessage('Auto', autoRes));
+        return false;
+      }
+
+      await Future.delayed(const Duration(milliseconds: 120));
+      final manRes = await _sendSettingsCommandAndWait('SET:MAN:$pin:$manCsv');
+      if (manRes != _SaveAckStatus.saved) {
+        _emitToast(_saveStatusMessage('Manual', manRes));
+        return false;
+      }
+
+      await Future.delayed(const Duration(milliseconds: 120));
+      final limRes =
+          await _sendSettingsCommandAndWait('SET:LIM:$pin:$limCsv,$ow,$bz');
+      if (limRes == _SaveAckStatus.error ||
+          limRes == _SaveAckStatus.authFailed) {
+        _emitToast(_saveStatusMessage('Limits', limRes));
+        return false;
+      }
+      if (limRes == _SaveAckStatus.timeout) {
+        _emitToast('No confirmation from controller for limits');
+        return false;
+      }
+
       _logEvent('Settings Saved', 'Synced to controller NVS');
-      _emitToast(ok ? 'Settings saved to controller' : 'Save error');
-      return ok;
+      _emitToast('Settings saved to controller');
+      return true;
     } finally {
-      _settingsSaveCompleter = null;
+      _isSavingSettings = false;
+      _safeNotify();
     }
+  }
+
+  String _saveStatusMessage(String section, _SaveAckStatus status) {
+    return switch (status) {
+      _SaveAckStatus.authFailed => 'PIN rejected while saving $section',
+      _SaveAckStatus.timeout => 'Controller timed out saving $section',
+      _SaveAckStatus.error => 'Controller rejected $section settings',
+      _SaveAckStatus.saved => 'Saved',
+    };
   }
 
   // ===================== BLE RX PARSER ===================================
 
+  static bool _isControlToken(String line) {
+    return line == 'AUTH:OK' ||
+        line == 'AUTH:BAD' ||
+        line == 'AUTH:LOCKED' ||
+        line == 'AUTH:NOPIN' ||
+        line.startsWith('AUTH:FAIL') ||
+        line == 'PAIR:OK' ||
+        line.startsWith('PAIR:FAIL') ||
+        line == 'PAIR:LOCKED' ||
+        line == 'ERR:UNPAIRED' ||
+        line == 'PIN:SAVED' ||
+        line == 'PIN:RESET_OK' ||
+        line == 'PIN:ERR' ||
+        line == 'SET:SAVED' ||
+        line == 'SET:ERR' ||
+        line.startsWith('SETDATA:');
+  }
+
   void _onBleBytes(List<int> bytes) {
     final chunk = utf8.decode(bytes, allowMalformed: true);
-    _rxBuffer += chunk;
+    final single = chunk.trim();
 
-    while (_rxBuffer.contains('\n')) {
-      final idx = _rxBuffer.indexOf('\n');
-      final line = _rxBuffer.substring(0, idx).trim();
-      _rxBuffer = _rxBuffer.substring(idx + 1);
+    if (!chunk.contains('\n') &&
+        ((single.startsWith('{') && single.endsWith('}')) ||
+            _isControlToken(single))) {
+      _handleBleLine(single);
+      return;
+    }
+
+    _rxBuffer += chunk;
+    if (_rxBuffer.length > _maxRxBufferChars) {
+      _rxBuffer = _rxBuffer.substring(_rxBuffer.length - _maxRxBufferChars);
+    }
+
+    final parts = _rxBuffer.split(RegExp(r'\r?\n'));
+    _rxBuffer = parts.removeLast();
+    for (final rawLine in parts) {
+      final line = rawLine.trim();
       if (line.isNotEmpty) {
         _handleBleLine(line);
       }
     }
   }
+
+  @visibleForTesting
+  void handleBleLineForTesting(String line) => _handleBleLine(line.trim());
 
   void _handleBleLine(String line) {
     if (line.startsWith('{') && line.endsWith('}')) {
@@ -781,20 +1220,36 @@ class BleControllerService extends ChangeNotifier {
       _completeAuth(const PinAuthResult(PinAuthStatus.ok, 'Unlocked'));
       return;
     }
-    if (line == 'AUTH:BAD') {
-      _completeAuth(const PinAuthResult(PinAuthStatus.badPin, 'Incorrect PIN'));
+    if (line == 'AUTH:BAD' || line.startsWith('AUTH:FAIL')) {
+      final detail = line.startsWith('AUTH:FAIL:')
+          ? 'Incorrect PIN (${line.substring(10)} left)'
+          : 'Incorrect PIN';
+      _completeAuth(PinAuthResult(PinAuthStatus.badPin, detail));
+      _completeSave(_SaveAckStatus.authFailed);
       return;
     }
     if (line == 'AUTH:LOCKED') {
       _completeAuth(
         const PinAuthResult(PinAuthStatus.locked, 'Locked for 60s'),
       );
+      _completeSave(_SaveAckStatus.authFailed);
       return;
     }
     if (line == 'AUTH:NOPIN') {
       _completeAuth(
         const PinAuthResult(PinAuthStatus.noPinSet, 'PIN not set on unit'),
       );
+      _completeSave(_SaveAckStatus.authFailed);
+      return;
+    }
+    if (line == 'ERR:UNPAIRED') {
+      _completeAuth(
+        const PinAuthResult(
+          PinAuthStatus.notConnected,
+          'Controller pairing required',
+        ),
+      );
+      _completeSave(_SaveAckStatus.authFailed);
       return;
     }
     if (line == 'PIN:SAVED' || line == 'PIN:RESET_OK') {
@@ -810,17 +1265,11 @@ class BleControllerService extends ChangeNotifier {
       return;
     }
     if (line == 'SET:SAVED') {
-      if (_settingsSaveCompleter != null &&
-          !_settingsSaveCompleter!.isCompleted) {
-        _settingsSaveCompleter!.complete(true);
-      }
+      _completeSave(_SaveAckStatus.saved);
       return;
     }
     if (line == 'SET:ERR') {
-      if (_settingsSaveCompleter != null &&
-          !_settingsSaveCompleter!.isCompleted) {
-        _settingsSaveCompleter!.complete(false);
-      }
+      _completeSave(_SaveAckStatus.error);
       return;
     }
     if (line.startsWith('SETDATA:')) {
@@ -834,22 +1283,33 @@ class BleControllerService extends ChangeNotifier {
     }
   }
 
-  void _parseTelemetryJson(String raw) {
-    try {
-      final map = jsonDecode(raw) as Map<String, dynamic>;
+  void _completeSave(_SaveAckStatus status) {
+    if (_settingsSaveCompleter != null &&
+        !_settingsSaveCompleter!.isCompleted) {
+      _settingsSaveCompleter!.complete(status);
+    }
+  }
 
-      final modeStr = (map['m'] ?? 'AUTO').toString().toUpperCase();
-      final engStr = (map['e'] ?? 'OFF').toString().toUpperCase();
-      final loadStr = (map['l'] ?? 'NONE').toString().toUpperCase();
+  static ControllerTelemetry? parseTelemetryJsonLine(
+    String raw,
+    ControllerTelemetry current,
+  ) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+
+      final modeStr = (decoded['m'] ?? 'AUTO').toString().toUpperCase();
+      final engStr = (decoded['e'] ?? 'OFF').toString().toUpperCase();
+      final loadStr = (decoded['l'] ?? 'NONE').toString().toUpperCase();
 
       final mode = switch (modeStr) {
-        'MANUAL' => ControlMode.manual,
+        'MANUAL' || 'MAN' => ControlMode.manual,
         'OFF' => ControlMode.off,
         _ => ControlMode.auto,
       };
 
       final engState = switch (engStr) {
-        'CRANK' || 'CRANKING' || 'START' => EngineState.cranking,
+        'CRANK' || 'CRANKING' || 'START' || 'PREHEAT' => EngineState.cranking,
         'RUN' || 'RUNNING' || 'WARMUP' || 'LOAD' => EngineState.running,
         'COOL' || 'COOLDOWN' || 'STOP' => EngineState.cooldown,
         'FAULT' => EngineState.fault,
@@ -862,39 +1322,42 @@ class BleControllerService extends ChangeNotifier {
         _ => LoadSource.none,
       };
 
-      final mv = _asInt(map['mv']);
-      final gv = _asInt(map['gv']);
-      final mp = _asInt(map['mp']) == 1;
-      final dp = _asInt(map['dp']) == 1;
-      final faultCode = _asInt(map['f']);
-      final faultText = (map['s'] ?? '').toString().trim();
+      final mv = _asIntStatic(decoded['mv']);
+      final gv = _asIntStatic(decoded['gv']);
+      final mp = _asIntStatic(decoded['mp']) != 0;
+      final dp = _asIntStatic(decoded['dp']) != 0;
+      final faultCode = _asIntStatic(decoded['f']);
+      final faultText = (decoded['s'] ?? '').toString().trim();
 
-      final runMin = map.containsKey('rm')
-          ? _asInt(map['rm'])
-          : (map.containsKey('runMin')
-              ? _asInt(map['runMin'])
-              : _telemetry.runMinutes);
+      final runMin = decoded.containsKey('rm')
+          ? _asIntStatic(decoded['rm'])
+          : (decoded.containsKey('runMin')
+              ? _asIntStatic(decoded['runMin'])
+              : current.runMinutes);
 
-      final srvMin = map.containsKey('sm')
-          ? _asInt(map['sm'])
-          : (map.containsKey('srvMin')
-              ? _asInt(map['srvMin'])
-              : _telemetry.serviceUsedMinutes);
+      final srvMin = decoded.containsKey('sm')
+          ? _asIntStatic(decoded['sm'])
+          : (decoded.containsKey('srvMin')
+              ? _asIntStatic(decoded['srvMin'])
+              : current.serviceUsedMinutes);
 
-      final srvInt = map.containsKey('si')
-          ? _asInt(map['si'])
-          : _telemetry.serviceIntervalHours;
+      final srvInt = decoded.containsKey('si')
+          ? _asIntStatic(decoded['si'])
+          : current.serviceIntervalHours;
 
-      if (faultCode != 0 && faultCode != _lastFaultCode) {
-        _logEvent(
-          faultText.isNotEmpty ? faultText : 'Fault #$faultCode',
-          'Mains ${mv}V · DG ${gv}V',
-          isFault: true,
-        );
-      }
-      _lastFaultCode = faultCode;
+      final freq = decoded.containsKey('hz')
+          ? _asDoubleStatic(decoded['hz'])
+          : (decoded.containsKey('freq')
+              ? _asDoubleStatic(decoded['freq'])
+              : current.frequencyHz);
 
-      _telemetry = _telemetry.copyWith(
+      final batt = decoded.containsKey('bv')
+          ? _asDoubleStatic(decoded['bv'])
+          : (decoded.containsKey('batt')
+              ? _asDoubleStatic(decoded['batt'])
+              : current.batteryVoltage);
+
+      return current.copyWith(
         connected: true,
         mode: mode,
         engineState: faultCode != 0 ? EngineState.fault : engState,
@@ -910,19 +1373,44 @@ class BleControllerService extends ChangeNotifier {
         clearFaultName: faultCode == 0,
         runMinutes: runMin,
         serviceUsedMinutes: srvMin,
-        serviceIntervalHours:
-            srvInt > 0 ? srvInt : _telemetry.serviceIntervalHours,
+        serviceIntervalHours: srvInt > 0 ? srvInt : current.serviceIntervalHours,
+        frequencyHz: freq,
+        batteryVoltage: batt,
       );
-      notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _parseTelemetryJson(String raw) {
+    final next = parseTelemetryJsonLine(raw, _telemetry);
+    if (next == null) return;
+
+    if (next.faultCode != 0 && next.faultCode != _lastFaultCode) {
+      _logEvent(
+        next.faultName ?? 'Fault #${next.faultCode}',
+        'Mains ${next.mainsVoltage}V · DG ${next.dgVoltage}V',
+        isFault: true,
+      );
+    }
+    _lastFaultCode = next.faultCode;
+    _telemetry = next;
+    _safeNotify();
   }
 
   void _parseSettingsPacket(String payload) {
     final segments = payload.split(';');
-    for (final seg in segments) {
+    for (final rawSeg in segments) {
+      final seg = rawSeg.trim();
       if (seg.startsWith('A=')) {
         final vals = _parseIntCsv(seg.substring(2));
         if (vals.length >= 8) {
+          if (vals.length == 9) {
+            _usesLegacy9AutoFormat = true;
+            _autoRunDetectDelay = vals[4];
+          } else {
+            _usesLegacy9AutoFormat = false;
+          }
           final mapped = vals.length == 9
               ? [vals[0], vals[1], vals[2], vals[3], vals[5], vals[6], vals[7], vals[8]]
               : vals.sublist(0, 8);
@@ -936,6 +1424,12 @@ class BleControllerService extends ChangeNotifier {
       } else if (seg.startsWith('M=')) {
         final vals = _parseIntCsv(seg.substring(2));
         if (vals.length >= 7) {
+          if (vals.length == 8) {
+            _usesLegacy8ManFormat = true;
+            _manualRunDetectDelay = vals[4];
+          } else {
+            _usesLegacy8ManFormat = false;
+          }
           final mapped = vals.length == 8
               ? [vals[0], vals[1], vals[2], vals[3], vals[5], vals[6], vals[7]]
               : vals.sublist(0, 7);
@@ -964,7 +1458,7 @@ class BleControllerService extends ChangeNotifier {
         }
       }
     }
-    notifyListeners();
+    _safeNotify();
   }
 
   List<int> _parseIntCsv(String csv) {
@@ -975,71 +1469,30 @@ class BleControllerService extends ChangeNotifier {
         .toList();
   }
 
-  int _asInt(dynamic v) {
+  static int _asIntStatic(dynamic v) {
     if (v is int) return v;
     if (v is double) return v.round();
     return int.tryParse(v?.toString() ?? '') ?? 0;
   }
 
+  static double? _asDoubleStatic(dynamic v) {
+    if (v is double) return v;
+    if (v is int) return v.toDouble();
+    return double.tryParse(v?.toString() ?? '');
+  }
+
   // ===================== GITHUB OTA UPDATE ===============================
 
-  Future<OtaUpdateInfo> checkForOtaUpdate() async {
-    final pkg = await PackageInfo.fromPlatform();
-    final current = pkg.version;
-
-    final resp = await http
-        .get(Uri.parse(otaVersionUrl))
-        .timeout(const Duration(seconds: 10));
-
-    if (resp.statusCode != 200) {
-      throw Exception('Unable to check updates');
-    }
-
-    final data = jsonDecode(resp.body) as Map<String, dynamic>;
-    final latest = (data['version'] ?? current).toString().trim();
-    final apkUrl = (data['apk_url'] ?? data['url'] ?? '').toString().trim();
-    final notes = (data['notes'] ?? data['changelog'] ?? '').toString().trim();
-
-    final available = _isVersionNewer(latest, current) && apkUrl.isNotEmpty;
-    return OtaUpdateInfo(
-      currentVersion: current,
-      latestVersion: latest,
-      apkUrl: apkUrl,
-      notes: notes,
-      updateAvailable: available,
-    );
+  static bool isTrustedApkUri(Uri? uri) {
+    if (uri == null) return false;
+    if (uri.scheme != 'https') return false;
+    if (uri.userInfo.isNotEmpty) return false;
+    if (uri.host.toLowerCase() != _trustedOtaHost) return false;
+    if (!uri.path.startsWith(_trustedOtaPathPrefix)) return false;
+    return true;
   }
 
-  Future<void> downloadAndInstallApk(
-    String url, {
-    void Function(double progress)? onProgress,
-  }) async {
-    final client = http.Client();
-    try {
-      final request = http.Request('GET', Uri.parse(url));
-      final response = await client.send(request);
-      final total = response.contentLength ?? 0;
-
-      final dir = await getTemporaryDirectory();
-      final apkFile = File('${dir.path}/zynvo_update.apk');
-      final sink = apkFile.openWrite();
-
-      int received = 0;
-      await for (final chunk in response.stream) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (total > 0 && onProgress != null) {
-          onProgress((received / total).clamp(0.0, 1.0));
-        }
-      }
-      await sink.close();
-      await OpenFilex.open(apkFile.path);
-    } finally {
-      client.close();
-    }
-  }
-
-  bool _isVersionNewer(String latest, String current) {
+  static bool isVersionNewer(String latest, String current) {
     final a = latest.split('.').map((e) => int.tryParse(e) ?? 0).toList();
     final b = current.split('.').map((e) => int.tryParse(e) ?? 0).toList();
     final len = a.length > b.length ? a.length : b.length;
@@ -1051,12 +1504,123 @@ class BleControllerService extends ChangeNotifier {
     return false;
   }
 
+  Future<OtaUpdateInfo> checkForOtaUpdate() async {
+    final pkg = await PackageInfo.fromPlatform();
+    final current = pkg.version;
+    final currentBuild = int.tryParse(pkg.buildNumber) ?? 0;
+
+    final uri = Uri.parse(
+      '$otaVersionUrl?t=${DateTime.now().millisecondsSinceEpoch}',
+    );
+    final resp = await http
+        .get(uri, headers: const {'Cache-Control': 'no-cache'})
+        .timeout(const Duration(seconds: 10));
+
+    if (resp.statusCode != 200) {
+      throw Exception('Unable to check updates (HTTP ${resp.statusCode})');
+    }
+
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final latest = (data['version'] ?? current).toString().trim();
+    final remoteBuild =
+        data['build'] is num ? (data['build'] as num).toInt() : 0;
+    final apkUrl = (data['apk_url'] ?? data['url'] ?? '').toString().trim();
+    final notes = (data['notes'] ?? data['changelog'] ?? '').toString().trim();
+    final force = data['force'] == true;
+
+    final parsedApkUri = Uri.tryParse(apkUrl);
+    final versionIsNewer = isVersionNewer(latest, current) ||
+        (latest == current && remoteBuild > currentBuild);
+    final available = versionIsNewer && isTrustedApkUri(parsedApkUri);
+
+    return OtaUpdateInfo(
+      currentVersion: current,
+      latestVersion: latest,
+      apkUrl: available ? apkUrl : '',
+      notes: notes,
+      updateAvailable: available,
+      force: force,
+    );
+  }
+
+  Future<void> downloadAndInstallApk(
+    String url, {
+    void Function(double progress)? onProgress,
+  }) async {
+    final uri = Uri.tryParse(url);
+    if (!isTrustedApkUri(uri)) {
+      throw Exception('Untrusted update URL');
+    }
+
+    if (Platform.isAndroid) {
+      final status = await Permission.requestInstallPackages.status;
+      if (status.isDenied) {
+        await Permission.requestInstallPackages.request();
+      }
+    }
+
+    final client = http.Client();
+    File? apkFile;
+    IOSink? sink;
+    try {
+      final request = http.Request('GET', uri!);
+      final response = await client.send(request).timeout(
+            const Duration(seconds: 20),
+          );
+      if (response.statusCode != 200) {
+        throw Exception('Download failed (HTTP ${response.statusCode})');
+      }
+
+      final total = response.contentLength ?? 0;
+      final dir = await getTemporaryDirectory();
+      apkFile = File('${dir.path}/zynvo_update.apk');
+      if (await apkFile.exists()) {
+        await apkFile.delete();
+      }
+      sink = apkFile.openWrite();
+
+      int received = 0;
+      await for (final chunk in response.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        if (total > 0 && onProgress != null) {
+          onProgress((received / total).clamp(0.0, 1.0));
+        }
+      }
+      await sink.flush();
+      await sink.close();
+      sink = null;
+
+      if (received == 0) {
+        throw Exception('Downloaded file is empty');
+      }
+
+      final openRes = await OpenFilex.open(apkFile.path);
+      if (openRes.type != ResultType.done) {
+        throw Exception('Could not open installer: ${openRes.message}');
+      }
+    } catch (_) {
+      try {
+        await sink?.close();
+        if (apkFile != null && await apkFile.exists()) {
+          await apkFile.delete();
+        }
+      } catch (_) {}
+      rethrow;
+    } finally {
+      client.close();
+    }
+  }
+
   @override
   void dispose() {
+    _disposed = true;
+    _cancelReconnect();
     _rssiTimer?.cancel();
     _scanSub?.cancel();
     _connSub?.cancel();
     _rxSub?.cancel();
+    _failPendingCompleters();
     super.dispose();
   }
 }
