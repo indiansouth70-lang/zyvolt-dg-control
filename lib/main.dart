@@ -41,6 +41,7 @@ class _ZynvoAppState extends State<ZynvoApp> with WidgetsBindingObserver {
 
   bool _isDark = true;
   bool _waitingForLoad = false;
+  bool _privacyShield = false;
   _AppStage _stage = _AppStage.splash;
 
   @override
@@ -64,8 +65,19 @@ class _ZynvoAppState extends State<ZynvoApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       _appLock.lockIfEnabled();
+      if (_privacyShield && mounted) {
+        setState(() => _privacyShield = false);
+      }
+    } else if (state == AppLifecycleState.inactive) {
+      if (_appLock.enabled && !_privacyShield && mounted) {
+        setState(() => _privacyShield = true);
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (_privacyShield && mounted) {
+        setState(() => _privacyShield = false);
+      }
     }
   }
 
@@ -134,7 +146,8 @@ class _ZynvoAppState extends State<ZynvoApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final isOpening = _stage == _AppStage.splash;
-    final lockedOut = !isOpening && _appLock.enabled && !_appLock.unlocked;
+    final lockedOut =
+        !isOpening && _appLock.enabled && (!_appLock.unlocked || _privacyShield);
     final overlayStyle = SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness:

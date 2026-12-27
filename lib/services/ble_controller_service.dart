@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -90,7 +91,12 @@ class BleControllerService extends ChangeNotifier {
       'https://raw.githubusercontent.com/indiansouth70-lang/zyvolt-updates/main/version.json';
   static const String _trustedOtaHost = 'github.com';
   static const String _trustedOtaPathPrefix =
-      '/indiansouth70-lang/zyvolt-updates/releases/';
+      '/indiansouth70-lang/zyvolt-updates/releases/download/';
+  static const Set<String> _trustedOtaRedirectHosts = {
+    'github.com',
+    'release-assets.githubusercontent.com',
+    'objects.githubusercontent.com',
+  };
   static const int _maxRxBufferChars = 4096;
   static const int _maxEventLogs = 80;
   static const int _maxReconnectAttempts = 6;
@@ -239,6 +245,7 @@ class BleControllerService extends ChangeNotifier {
   int _lastFaultCode = 0;
   String? _lastFaultDeviceId;
 
+  Completer<String?>? _chalCompleter;
   Completer<PairResult>? _pairCompleter;
   Completer<PinAuthResult>? _authCompleter;
   Completer<bool>? _pinChangeCompleter;
@@ -809,6 +816,25 @@ class BleControllerService extends ChangeNotifier {
     );
   }
 
+  /// Computes lowercase hex HMAC-SHA256(key: password, message: nonce).
+  static String computePairHmac(String password, String nonce) {
+    final key = utf8.encode(password);
+    final msg = utf8.encode(nonce);
+    return Hmac(sha256, key).convert(msg).toString().toLowerCase();
+  }
+
+  /// Constant-time string comparison to reduce timing side-channel risk.
+  static bool constantTimeEquals(String a, String b) {
+    final ba = utf8.encode(a);
+    final bb = utf8.encode(b);
+    if (ba.length != bb.length) return false;
+    var diff = 0;
+    for (int i = 0; i < ba.length; i++) {
+      diff |= ba[i] ^ bb[i];
+    }
+    return diff == 0;
+  }
+
   Future<PairResult> _verifyPairPasswordOnConnectedDevice(
     String password,
   ) async {
@@ -820,17 +846,52 @@ class BleControllerService extends ChangeNotifier {
       return const PairResult(PairStatus.failed, 'Controller not ready');
     }
 
+    // Step 1: Request fresh random nonce from controller (never send password plaintext).
+    if (_chalCompleter != null && !_chalCompleter!.isCompleted) {
+      _chalCompleter!.complete(null);
+    }
+    final chalCompleter = Completer<String?>();
+    _chalCompleter = chalCompleter;
+
+    try {
+      final helloBytes = utf8.encode('PAIR:HELLO\n');
+      final supportsWithoutResp = _txChar!.properties.writeWithoutResponse;
+      await _txChar!.write(helloBytes, withoutResponse: supportsWithoutResp);
+    } catch (_) {
+      _chalCompleter = null;
+      return const PairResult(PairStatus.failed, 'Failed to start pairing');
+    }
+
+    String? nonce;
+    try {
+      nonce = await chalCompleter.future.timeout(
+        const Duration(seconds: 4),
+        onTimeout: () => null,
+      );
+    } finally {
+      _chalCompleter = null;
+    }
+
+    if (nonce == null || !RegExp(r'^[0-9a-fA-F]{16,64}$').hasMatch(nonce)) {
+      return const PairResult(
+        PairStatus.failed,
+        'Controller requires updated secure firmware',
+      );
+    }
+
+    // Step 2: Send HMAC-SHA256(password, nonce).
+    final proof = computePairHmac(cleanPass, nonce.toLowerCase());
     _completePair(const PairResult(PairStatus.failed, 'Superseded'));
     final completer = Completer<PairResult>();
     _pairCompleter = completer;
 
     try {
-      final bytes = utf8.encode('PAIR:$cleanPass\n');
+      final bytes = utf8.encode('PAIR:RESP:$proof\n');
       final supportsWithoutResp = _txChar!.properties.writeWithoutResponse;
       await _txChar!.write(bytes, withoutResponse: supportsWithoutResp);
     } catch (_) {
       _pairCompleter = null;
-      return const PairResult(PairStatus.failed, 'Failed to send password');
+      return const PairResult(PairStatus.failed, 'Failed to send proof');
     }
 
     try {
@@ -1115,6 +1176,9 @@ class BleControllerService extends ChangeNotifier {
   }
 
   void _failPendingCompleters() {
+    if (_chalCompleter != null && !_chalCompleter!.isCompleted) {
+      _chalCompleter!.complete(null);
+    }
     _completePair(
       const PairResult(PairStatus.failed, 'Controller disconnected'),
     );
@@ -1261,8 +1325,12 @@ class BleControllerService extends ChangeNotifier {
 
   Future<void> resetServiceCounter() async {
     final pin = _sessionVerifiedPin;
-    final cmd = pin != null ? 'SRV:RESET:$pin' : 'SRV:RESET';
-    if (await sendCommand(cmd)) {
+    if (!_settingsUnlocked || pin == null) {
+      ZynvoHaptics.error();
+      _emitToast('Unlock Settings with PIN first');
+      return;
+    }
+    if (await sendCommand('SRV:RESET:$pin')) {
       _telemetry = _telemetry.copyWith(serviceUsedMinutes: 0);
       _logEvent('Service Reset', 'Controller service timer cleared');
       _emitToast('Service counter reset');
@@ -1272,8 +1340,12 @@ class BleControllerService extends ChangeNotifier {
 
   Future<void> resetRuntimeCounter() async {
     final pin = _sessionVerifiedPin;
-    final cmd = pin != null ? 'RUN:RESET:$pin' : 'RUN:RESET';
-    if (await sendCommand(cmd)) {
+    if (!_settingsUnlocked || pin == null) {
+      ZynvoHaptics.error();
+      _emitToast('Unlock Settings with PIN first');
+      return;
+    }
+    if (await sendCommand('RUN:RESET:$pin')) {
       _telemetry = _telemetry.copyWith(runMinutes: 0);
       _logEvent('Runtime Reset', 'Controller runtime log cleared');
       _emitToast('Runtime log reset');
@@ -1713,6 +1785,7 @@ class BleControllerService extends ChangeNotifier {
         line == 'AUTH:LOCKED' ||
         line == 'AUTH:NOPIN' ||
         line.startsWith('AUTH:FAIL') ||
+        line.startsWith('CHAL:') ||
         line == 'PAIR:OK' ||
         line.startsWith('PAIR:FAIL') ||
         line == 'PAIR:LOCKED' ||
@@ -1752,11 +1825,19 @@ class BleControllerService extends ChangeNotifier {
   }
 
   @visibleForTesting
+  void setPairedForTesting(bool paired) {
+    _paired = paired;
+  }
+
+  @visibleForTesting
   void handleBleLineForTesting(String line) => _handleBleLine(line.trim());
 
   void _handleBleLine(String line) {
-    if (line.startsWith('{') && line.endsWith('}')) {
-      _parseTelemetryJson(line);
+    if (line.startsWith('CHAL:')) {
+      final nonce = line.substring(5).trim();
+      if (_chalCompleter != null && !_chalCompleter!.isCompleted) {
+        _chalCompleter!.complete(nonce);
+      }
       return;
     }
 
@@ -1784,6 +1865,24 @@ class BleControllerService extends ChangeNotifier {
           ? 'Wrong password (${line.substring(10)} left)'
           : 'Wrong controller password';
       _completePair(PairResult(PairStatus.wrongPassword, msg));
+      return;
+    }
+
+    // Defense-in-depth: ignore telemetry, settings, and auth tokens until paired.
+    if (!_paired) {
+      if (line == 'ERR:UNPAIRED') {
+        _completePair(
+          const PairResult(
+            PairStatus.wrongPassword,
+            'Controller password required',
+          ),
+        );
+      }
+      return;
+    }
+
+    if (line.startsWith('{') && line.endsWith('}')) {
+      _parseTelemetryJson(line);
       return;
     }
 
@@ -2078,7 +2177,19 @@ class BleControllerService extends ChangeNotifier {
     if (uri.userInfo.isNotEmpty) return false;
     if (uri.host.toLowerCase() != _trustedOtaHost) return false;
     if (!uri.path.startsWith(_trustedOtaPathPrefix)) return false;
+    if (!uri.path.toLowerCase().endsWith('.apk')) return false;
     return true;
+  }
+
+  static bool isTrustedRedirectUri(Uri? uri) {
+    if (uri == null) return false;
+    if (uri.scheme != 'https') return false;
+    if (uri.userInfo.isNotEmpty) return false;
+    return _trustedOtaRedirectHosts.contains(uri.host.toLowerCase());
+  }
+
+  static bool isValidSha256Hex(String value) {
+    return RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(value.trim());
   }
 
   static bool isVersionNewer(String latest, String current) {
@@ -2114,31 +2225,69 @@ class BleControllerService extends ChangeNotifier {
     final remoteBuild =
         data['build'] is num ? (data['build'] as num).toInt() : 0;
     final apkUrl = (data['apk_url'] ?? data['url'] ?? '').toString().trim();
+    final expectedSha = (data['sha256'] ?? '').toString().trim().toLowerCase();
     final notes = (data['notes'] ?? data['changelog'] ?? '').toString().trim();
     final force = data['force'] == true;
 
     final parsedApkUri = Uri.tryParse(apkUrl);
     final versionIsNewer = isVersionNewer(latest, current) ||
         (latest == current && remoteBuild > currentBuild);
-    final available = versionIsNewer && isTrustedApkUri(parsedApkUri);
+    final available = versionIsNewer &&
+        isTrustedApkUri(parsedApkUri) &&
+        isValidSha256Hex(expectedSha);
 
     return OtaUpdateInfo(
       currentVersion: current,
       latestVersion: latest,
       apkUrl: available ? apkUrl : '',
+      sha256: available ? expectedSha : '',
       notes: notes,
       updateAvailable: available,
       force: force,
     );
   }
 
+  Future<http.StreamedResponse> _sendValidatedOtaGet(
+    http.Client client,
+    Uri initialUri,
+  ) async {
+    Uri current = initialUri;
+    for (int hop = 0; hop < 5; hop++) {
+      final request = http.Request('GET', current)..followRedirects = false;
+      final response = await client.send(request).timeout(
+            const Duration(seconds: 20),
+          );
+      final code = response.statusCode;
+      if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+        final location = response.headers['location'] ?? '';
+        await response.stream.drain<void>();
+        final next = current.resolve(location);
+        if (!isTrustedRedirectUri(next)) {
+          throw Exception('Blocked untrusted update redirect');
+        }
+        current = next;
+        continue;
+      }
+      if (code != 200) {
+        throw Exception('Download failed (HTTP $code)');
+      }
+      return response;
+    }
+    throw Exception('Too many update redirects');
+  }
+
   Future<void> downloadAndInstallApk(
     String url, {
+    String expectedSha256 = '',
     void Function(double progress)? onProgress,
   }) async {
     final uri = Uri.tryParse(url);
     if (!isTrustedApkUri(uri)) {
       throw Exception('Untrusted update URL');
+    }
+    final targetSha = expectedSha256.trim().toLowerCase();
+    if (!isValidSha256Hex(targetSha)) {
+      throw Exception('Missing update integrity checksum');
     }
 
     if (Platform.isAndroid) {
@@ -2152,14 +2301,7 @@ class BleControllerService extends ChangeNotifier {
     File? apkFile;
     IOSink? sink;
     try {
-      final request = http.Request('GET', uri!);
-      final response = await client.send(request).timeout(
-            const Duration(seconds: 20),
-          );
-      if (response.statusCode != 200) {
-        throw Exception('Download failed (HTTP ${response.statusCode})');
-      }
-
+      final response = await _sendValidatedOtaGet(client, uri!);
       final total = response.contentLength ?? 0;
       final dir = await getTemporaryDirectory();
       apkFile = File('${dir.path}/zynvo_update.apk');
@@ -2168,20 +2310,30 @@ class BleControllerService extends ChangeNotifier {
       }
       sink = apkFile.openWrite();
 
+      final digestSink = _DigestSink();
+      final hashInput = sha256.startChunkedConversion(digestSink);
+
       int received = 0;
       await for (final chunk in response.stream) {
         sink.add(chunk);
+        hashInput.add(chunk);
         received += chunk.length;
         if (total > 0 && onProgress != null) {
           onProgress((received / total).clamp(0.0, 1.0));
         }
       }
+      hashInput.close();
       await sink.flush();
       await sink.close();
       sink = null;
 
       if (received == 0) {
         throw Exception('Downloaded file is empty');
+      }
+
+      final actualSha = digestSink.value?.toString().toLowerCase() ?? '';
+      if (!constantTimeEquals(actualSha, targetSha)) {
+        throw Exception('Security check failed: APK checksum mismatch');
       }
 
       final openRes = await OpenFilex.open(apkFile.path);
@@ -2214,4 +2366,16 @@ class BleControllerService extends ChangeNotifier {
     _failPendingCompleters();
     super.dispose();
   }
+}
+
+class _DigestSink implements Sink<Digest> {
+  Digest? value;
+
+  @override
+  void add(Digest data) {
+    value = data;
+  }
+
+  @override
+  void close() {}
 }

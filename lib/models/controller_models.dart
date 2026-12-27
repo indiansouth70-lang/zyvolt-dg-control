@@ -298,6 +298,7 @@ class OtaUpdateInfo {
   final String currentVersion;
   final String latestVersion;
   final String apkUrl;
+  final String sha256;
   final String notes;
   final bool updateAvailable;
   final bool force;
@@ -306,6 +307,7 @@ class OtaUpdateInfo {
     required this.currentVersion,
     required this.latestVersion,
     required this.apkUrl,
+    this.sha256 = '',
     required this.notes,
     required this.updateAvailable,
     this.force = false,

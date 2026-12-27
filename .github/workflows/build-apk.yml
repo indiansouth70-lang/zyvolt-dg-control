@@ -42,6 +42,30 @@ jobs:
           if [ -n "$MAIN_KT" ]; then
             sed -i 's/import io.flutter.embedding.android.FlutterActivity/import io.flutter.embedding.android.FlutterFragmentActivity/' "$MAIN_KT"
             sed -i 's/: FlutterActivity()/: FlutterFragmentActivity()/' "$MAIN_KT"
+            python - "$MAIN_KT" <<'PYEOF'
+          import sys
+          p = sys.argv[1]
+          with open(p, "r", encoding="utf-8") as f:
+              src = f.read()
+          if "FLAG_SECURE" not in src:
+              src = src.replace(
+                  "import io.flutter.embedding.android.FlutterFragmentActivity",
+                  "import android.os.Bundle\nimport android.view.WindowManager\nimport io.flutter.embedding.android.FlutterFragmentActivity",
+                  1,
+              )
+              src = src.replace(
+                  "class MainActivity : FlutterFragmentActivity()",
+                  "class MainActivity : FlutterFragmentActivity() {\n    override fun onCreate(savedInstanceState: Bundle?) {\n        super.onCreate(savedInstanceState)\n        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)\n    }\n}",
+                  1,
+              )
+              src = src.replace(
+                  "class MainActivity: FlutterFragmentActivity()",
+                  "class MainActivity : FlutterFragmentActivity() {\n    override fun onCreate(savedInstanceState: Bundle?) {\n        super.onCreate(savedInstanceState)\n        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)\n    }\n}",
+                  1,
+              )
+              with open(p, "w", encoding="utf-8") as f:
+                  f.write(src)
+          PYEOF
             cat "$MAIN_KT"
           fi
 

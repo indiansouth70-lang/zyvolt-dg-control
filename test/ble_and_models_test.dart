@@ -86,6 +86,7 @@ void main() {
 
     test('parses fault telemetry and logs fault only once per fault code', () {
       final svc = BleControllerService(autoLoad: false);
+      svc.setPairedForTesting(true);
       svc.handleBleLineForTesting(
         '{"m":"AUTO","e":"RUN","l":"NONE","mv":0,"gv":210,"mp":0,"dp":1,"f":3,"s":"Low Oil"}',
       );
@@ -104,8 +105,22 @@ void main() {
       svc.dispose();
     });
 
+    test('ignores telemetry and SETDATA injected before pairing completes', () {
+      final svc = BleControllerService(autoLoad: false);
+      svc.handleBleLineForTesting(
+        '{"m":"AUTO","e":"RUN","l":"DG","mv":0,"gv":230,"mp":0,"dp":1,"f":0,"s":"Spoof"}',
+      );
+      svc.handleBleLineForTesting(
+        'SETDATA:A=1,1,1,1,1,1,1,1;M=1,1,1,1,1,1,1;L=150,280,160,280,9,50,0,0',
+      );
+      expect(svc.telemetry.connected, isFalse);
+      expect(svc.autoTimers.first.value, 5);
+      svc.dispose();
+    });
+
     test('parses 9/8 legacy and 8/7 SETDATA packets cleanly', () {
       final svc = BleControllerService(autoLoad: false);
+      svc.setPairedForTesting(true);
       svc.handleBleLineForTesting(
         'SETDATA:A=4,6,5,4,3,7,8,12,9;M=2,3,4,5,6,7,11,10;L=175,265,185,260,11,300,0,1',
       );
@@ -189,6 +204,65 @@ void main() {
         ),
         isFalse,
       );
+      expect(
+        BleControllerService.isTrustedApkUri(
+          Uri.parse(
+            'https://github.com/indiansouth70-lang/zyvolt-updates/releases/tag/v2.0.1',
+          ),
+        ),
+        isFalse,
+      );
+    });
+
+    test('isTrustedRedirectUri allows only official HTTPS GitHub asset hosts', () {
+      expect(
+        BleControllerService.isTrustedRedirectUri(
+          Uri.parse('https://release-assets.githubusercontent.com/file.apk'),
+        ),
+        isTrue,
+      );
+      expect(
+        BleControllerService.isTrustedRedirectUri(
+          Uri.parse('https://objects.githubusercontent.com/file.apk'),
+        ),
+        isTrue,
+      );
+      expect(
+        BleControllerService.isTrustedRedirectUri(
+          Uri.parse('http://release-assets.githubusercontent.com/file.apk'),
+        ),
+        isFalse,
+      );
+      expect(
+        BleControllerService.isTrustedRedirectUri(
+          Uri.parse('https://evil.example.com/file.apk'),
+        ),
+        isFalse,
+      );
+    });
+
+    test('isValidSha256Hex validates exact 64-character hex digests', () {
+      expect(
+        BleControllerService.isValidSha256Hex(
+          '1d2631ae62e1d5acb6caf159336d95dd0a9853411e1b1396eb89347e1d6b8dc6',
+        ),
+        isTrue,
+      );
+      expect(BleControllerService.isValidSha256Hex('abc123'), isFalse);
+      expect(BleControllerService.isValidSha256Hex(''), isFalse);
+    });
+
+    test('computePairHmac and constantTimeEquals match RFC vector', () {
+      final mac = BleControllerService.computePairHmac(
+        'key',
+        'The quick brown fox jumps over the lazy dog',
+      );
+      expect(
+        mac,
+        'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8',
+      );
+      expect(BleControllerService.constantTimeEquals(mac, mac), isTrue);
+      expect(BleControllerService.constantTimeEquals(mac, '${mac}0'), isFalse);
     });
   });
 
@@ -281,6 +355,7 @@ void main() {
 
     test('tracks unsaved settings changes, discards cleanly, and flags high crank', () {
       final svc = BleControllerService(autoLoad: false);
+      svc.setPairedForTesting(true);
       svc.handleBleLineForTesting(
         'SETDATA:A=5,5,5,3,5,5,10,3;M=5,5,5,3,5,10,3;L=180,260,190,255,11,250,1,1',
       );
@@ -300,6 +375,7 @@ void main() {
 
     test('records fault timestamp on live fault and clears when fault resolves', () {
       final svc = BleControllerService(autoLoad: false);
+      svc.setPairedForTesting(true);
       expect(svc.lastFaultTimeString, isNull);
       svc.handleBleLineForTesting(
         '{"m":"MANUAL","e":"RUN","l":"NONE","mv":0,"gv":180,"mp":0,"dp":1,"f":2,"s":"Under Voltage"}',

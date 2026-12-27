@@ -390,6 +390,7 @@ class _AboutScreenState extends State<AboutScreen> {
     try {
       await widget.ble.downloadAndInstallApk(
         url,
+        expectedSha256: _otaInfo?.sha256 ?? '',
         onProgress: (prog) {
           if (mounted) setState(() => _downloadProgress = prog);
         },
