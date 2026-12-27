@@ -92,7 +92,9 @@ jobs:
 
           render_zynvo("assets/icon/zynvo_icon.png", (7, 9, 13, 255), logo_scale=0.56, with_badge=True)
           render_zynvo("assets/icon/zynvo_icon_fg.png", (0, 0, 0, 0), logo_scale=0.50, with_badge=False)
-          render_zynvo("assets/icon/zynvo_splash.png", (0, 0, 0, 0), logo_scale=0.44, with_badge=False, light_mode=True)
+          # Blank transparent image keeps Android 12+ native splash pure bright #FFFFFF
+          # so Flutter's single unified animated opening plays cleanly without a giant Z jump.
+          Image.new("RGBA", (1024, 1024), (0, 0, 0, 0)).save("assets/icon/zynvo_splash.png", "PNG")
           print("Generated ZYNVO icons successfully.")
           EOF
 

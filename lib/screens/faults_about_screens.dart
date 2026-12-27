@@ -325,7 +325,7 @@ class AboutScreen extends StatefulWidget {
 }
 
 class _AboutScreenState extends State<AboutScreen> {
-  String _appVersion = '2.0.2';
+  String _appVersion = '2.0.3';
   bool _checkingOta = false;
   bool _downloading = false;
   double _downloadProgress = 0.0;

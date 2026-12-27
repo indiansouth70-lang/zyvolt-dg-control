@@ -72,10 +72,12 @@ class SavedController {
       };
 
   factory SavedController.fromJson(Map<String, dynamic> map) {
+    final ble = (map['bleName'] ?? '').toString().trim();
+    final custom = (map['customName'] ?? '').toString().trim();
     return SavedController(
-      deviceId: (map['deviceId'] ?? '').toString(),
-      bleName: (map['bleName'] ?? 'ZYNVO-DG').toString(),
-      customName: (map['customName'] ?? map['bleName'] ?? 'ZYNVO-DG').toString(),
+      deviceId: (map['deviceId'] ?? '').toString().trim(),
+      bleName: ble,
+      customName: custom.isNotEmpty ? custom : ble,
     );
   }
 }
@@ -96,7 +98,8 @@ class BleControllerService extends ChangeNotifier {
 
   static const String _prefLastDeviceId = 'zynvo_last_device_id';
   static const String _prefLastDeviceName = 'zynvo_last_device_name';
-  static const String _prefSavedControllers = 'zynvo_saved_controllers_v1';
+  static const String _prefLegacySavedControllers = 'zynvo_saved_controllers_v1';
+  static const String _prefSavedControllers = 'zynvo_saved_controllers_v2';
   static const String _prefEventLogs = 'zynvo_event_logs_v1';
   static const String _securePassPrefix = 'zynvo_pair_pass_';
 
@@ -255,18 +258,35 @@ class BleControllerService extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     if (_disposed) return;
 
+    // One-time cleanup: purge pre-v2.0.2 unverified saved controller entries.
+    if (prefs.containsKey(_prefLegacySavedControllers)) {
+      await prefs.remove(_prefLegacySavedControllers);
+    }
+
     final rawList = prefs.getString(_prefSavedControllers);
+    final loaded = <SavedController>[];
     if (rawList != null && rawList.isNotEmpty) {
       try {
         final decoded = jsonDecode(rawList);
         if (decoded is List<dynamic>) {
-          _savedControllers = decoded
+          final candidates = decoded
               .whereType<Map<String, dynamic>>()
               .map(SavedController.fromJson)
-              .where((c) => c.deviceId.isNotEmpty)
-              .toList();
+              .where((c) => c.deviceId.isNotEmpty && c.bleName.isNotEmpty);
+          for (final unit in candidates) {
+            final pw = await _readControllerPassword(unit.deviceId);
+            if (pw != null && pw.trim().isNotEmpty) {
+              loaded.add(unit);
+            }
+          }
         }
       } catch (_) {}
+    }
+    _savedControllers = loaded;
+    if (_savedControllers.isEmpty) {
+      await prefs.remove(_prefLastDeviceId);
+      await prefs.remove(_prefLastDeviceName);
+      await prefs.remove(_prefSavedControllers);
     }
 
     final rawEvents = prefs.getString(_prefEventLogs);

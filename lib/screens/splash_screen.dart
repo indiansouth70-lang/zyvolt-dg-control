@@ -24,7 +24,7 @@ class _SplashScreenState extends State<SplashScreen>
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1200),
+      duration: const Duration(milliseconds: 950),
     )..forward();
 
     _exitTimer = Timer(const Duration(milliseconds: 1650), () {
@@ -66,10 +66,10 @@ class _SplashScreenState extends State<SplashScreen>
               animation: _ctrl,
               builder: (context, _) {
                 final t = _ctrl.value;
-                final markReveal = _easeInterval(t, 0.0, 0.42);
-                final lineSweep = _easeInterval(t, 0.16, 0.64);
-                final wordReveal = _easeInterval(t, 0.22, 0.64);
-                final subReveal = _easeInterval(t, 0.44, 0.78);
+                final markReveal = _easeInterval(t, 0.0, 0.45);
+                final lineSweep = _easeInterval(t, 0.20, 0.72);
+                final wordReveal = _easeInterval(t, 0.28, 0.78);
+                final subReveal = _easeInterval(t, 0.42, 0.92);
 
               return Column(
                 mainAxisSize: MainAxisSize.min,
@@ -77,7 +77,7 @@ class _SplashScreenState extends State<SplashScreen>
                   Opacity(
                     opacity: markReveal,
                     child: Transform.scale(
-                      scale: 0.88 + (0.12 * markReveal),
+                      scale: 0.92 + (0.08 * markReveal),
                       child: SizedBox(
                         width: 82,
                         height: 82,
