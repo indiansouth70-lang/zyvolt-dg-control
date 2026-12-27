@@ -1,7 +1,7 @@
 name: zyvolt_dg_control
 description: ZYNVO AMF & Diesel Generator BLE Controller
 publish_to: 'none'
-version: 2.1.0+8
+version: 2.1.1+9
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

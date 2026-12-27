@@ -243,6 +243,10 @@ void main() {
       svc.handleBleLineForTesting('PAIR:LOCKED');
       expect(svc.paired, isFalse);
       expect(svc.pairRejected, isTrue);
+
+      svc.handleBleLineForTesting('AUTH:OK');
+      expect(svc.paired, isTrue);
+      expect(svc.pairRejected, isFalse);
       svc.dispose();
     });
   });

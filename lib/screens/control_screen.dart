@@ -405,13 +405,18 @@ class _ControlScreenState extends State<ControlScreen> {
 
         const SizedBox(height: 12),
 
-        // Gliding Alloy Mode Switch: Auto AMF | Manual
+        // Gliding Alloy 3-Way Mode Switch: OFF | Auto | Manual (matches ESP32)
         ObsidianSlidingSegment<ControlMode>(
-          value: t.mode == ControlMode.manual ? ControlMode.manual : ControlMode.auto,
+          value: t.mode,
           options: [
             SegmentOption(
+              value: ControlMode.off,
+              label: 'OFF',
+              dotColor: p.danger,
+            ),
+            SegmentOption(
               value: ControlMode.auto,
-              label: 'Auto AMF',
+              label: 'Auto',
               dotColor: p.accent,
             ),
             SegmentOption(
@@ -427,13 +432,17 @@ class _ControlScreenState extends State<ControlScreen> {
               return;
             }
             if (t.connected && isActiveOperation) {
-              final targetLabel =
-                  nextMode == ControlMode.manual ? 'Manual' : 'Auto AMF';
+              final targetLabel = switch (nextMode) {
+                ControlMode.off => 'OFF',
+                ControlMode.auto => 'Auto',
+                ControlMode.manual => 'Manual',
+              };
               final ok = await _confirmAction(
                 title: 'Switch to $targetLabel Mode?',
                 body:
-                    'The system is currently active (${t.loadBannerLabel}). Switching mode may transfer load or change engine behavior.',
-                confirmLabel: 'Switch Mode',
+                    'The system is currently active (${t.loadBannerLabel}). Switching to $targetLabel may open contactors or stop the DG.',
+                confirmLabel: 'Switch to $targetLabel',
+                destructive: nextMode == ControlMode.off,
               );
               if (!ok) return;
             }
@@ -572,183 +581,118 @@ class _ControlScreenState extends State<ControlScreen> {
           ),
         ),
 
-        // Manual Mode Contactor Controls (Only shown in Manual mode)
-        if (isManual) ...[
-          const SizedBox(height: 12),
-          Builder(
-            builder: (context) {
-              final mainsActive = t.loadSource == LoadSource.mains;
-              final dgActive = t.loadSource == LoadSource.dg;
+        // Live Contactor Interlock Status (ESP32 auto-controls K1/K2 with 300ms deadtime)
+        const SizedBox(height: 12),
+        Builder(
+          builder: (context) {
+            final mainsActive = t.connected && t.loadSource == LoadSource.mains;
+            final dgActive = t.connected && t.loadSource == LoadSource.dg;
+            final mainsSub = !t.connected
+                ? 'Offline'
+                : mainsActive
+                    ? 'CLOSED · ${t.mainsVoltage}V'
+                    : (t.mainsPresent ? 'OPEN · Ready' : 'OPEN · Absent');
+            final dgSub = !t.connected
+                ? 'Offline'
+                : dgActive
+                    ? 'CLOSED · ${t.dgVoltage}V'
+                    : (t.dgPresent ? 'OPEN · Ready' : 'OPEN · Idle');
 
-              final mainsBlockedReason = !t.connected
-                  ? 'Offline'
-                  : isStale
-                      ? 'Stale data'
-                      : t.faultCode != 0
-                          ? 'Fault active'
-                          : dgActive
-                              ? 'DG ON — open first'
-                              : !t.mainsPresent
-                                  ? 'Mains absent'
-                                  : null;
-
-              final dgBlockedReason = !t.connected
-                  ? 'Offline'
-                  : isStale
-                      ? 'Stale data'
-                      : t.faultCode != 0
-                          ? 'Fault active'
-                          : mainsActive
-                              ? 'Mains ON — open first'
-                              : t.engineState != EngineState.running
-                                  ? 'Start DG first'
-                                  : !t.dgPresent
-                                      ? 'DG output low'
-                                      : null;
-
-              return Row(
-                children: [
-                  Expanded(
-                    child: _ManualContactorButton(
-                      label: 'Mains Load',
-                      subtitle: mainsActive
-                          ? 'Active · ${t.mainsVoltage}V'
-                          : (mainsBlockedReason ?? 'Ready · ${t.mainsVoltage}V'),
-                      active: mainsActive,
-                      enabled: mainsBlockedReason == null,
-                      accentColor: p.info,
-                      onTap: () async {
-                        final turnOn = !mainsActive;
-                        final ok = await _confirmAction(
-                          title: turnOn
-                              ? 'Connect Mains Load?'
-                              : 'Disconnect Mains Load?',
-                          body: turnOn
-                              ? 'Close Mains contactor and feed load at ${t.mainsVoltage}V?'
-                              : 'Open Mains contactor and drop load power?',
-                          confirmLabel: turnOn ? 'Connect' : 'Disconnect',
-                          destructive: !turnOn,
-                        );
-                        if (!ok) return;
-                        await widget.ble.toggleMainsContactor(turnOn);
-                      },
-                    ),
+            return Row(
+              children: [
+                Expanded(
+                  child: _ContactorStatusPill(
+                    label: 'K1 Mains',
+                    subtitle: mainsSub,
+                    active: mainsActive,
+                    accentColor: p.info,
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _ManualContactorButton(
-                      label: 'DG Load',
-                      subtitle: dgActive
-                          ? 'Active · ${t.dgVoltage}V'
-                          : (dgBlockedReason ?? 'Ready · ${t.dgVoltage}V'),
-                      active: dgActive,
-                      enabled: dgBlockedReason == null,
-                      accentColor: p.ok,
-                      onTap: () async {
-                        final turnOn = !dgActive;
-                        final ok = await _confirmAction(
-                          title: turnOn
-                              ? 'Connect DG Load?'
-                              : 'Disconnect DG Load?',
-                          body: turnOn
-                              ? 'Close DG contactor and feed load at ${t.dgVoltage}V?'
-                              : 'Open DG contactor and drop load power?',
-                          confirmLabel: turnOn ? 'Connect' : 'Disconnect',
-                          destructive: !turnOn,
-                        );
-                        if (!ok) return;
-                        await widget.ble.toggleDgContactor(turnOn);
-                      },
-                    ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _ContactorStatusPill(
+                    label: 'K2 DG',
+                    subtitle: dgSub,
+                    active: dgActive,
+                    accentColor: p.ok,
                   ),
-                ],
-              );
-            },
-          ),
-        ],
+                ),
+              ],
+            );
+          },
+        ),
       ],
     );
   }
 }
 
-class _ManualContactorButton extends StatelessWidget {
+class _ContactorStatusPill extends StatelessWidget {
   final String label;
   final String subtitle;
   final bool active;
-  final bool enabled;
   final Color accentColor;
-  final VoidCallback onTap;
 
-  const _ManualContactorButton({
+  const _ContactorStatusPill({
     required this.label,
     required this.subtitle,
     required this.active,
-    required this.enabled,
     required this.accentColor,
-    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
-    return GestureDetector(
-      onTap: enabled ? onTap : null,
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 200),
-        opacity: enabled ? 1.0 : 0.48,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            color: active ? accentColor.withAlpha(28) : p.surface,
-            border: Border.all(
-              color: active ? accentColor : p.border,
-              width: active ? 1.4 : 1.0,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        color: active ? accentColor.withAlpha(24) : p.surface,
+        border: Border.all(
+          color: active ? accentColor.withAlpha(180) : p.border,
+          width: active ? 1.3 : 1.0,
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: p.bodyStyle(
+                    size: 12.2,
+                    weight: FontWeight.w600,
+                    color: active ? accentColor : p.text,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: p.monoStyle(
+                    size: 9.8,
+                    weight: FontWeight.w500,
+                    color: active ? accentColor : p.muted,
+                  ),
+                ),
+              ],
             ),
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: p.bodyStyle(
-                        size: 12.5,
-                        weight: FontWeight.w600,
-                        color: active ? accentColor : p.text,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: p.monoStyle(
-                        size: 9.8,
-                        weight: FontWeight.w500,
-                        color: active ? accentColor : p.muted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: active ? accentColor : p.borderStrong,
-                ),
-              ),
-            ],
+          const SizedBox(width: 8),
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: active ? accentColor : p.borderStrong,
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

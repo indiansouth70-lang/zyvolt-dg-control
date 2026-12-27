@@ -718,7 +718,7 @@ class BleControllerService extends ChangeNotifier {
   }
 
   /// Scans nearby BLE devices for an exact case-sensitive name match,
-  /// connects, verifies `PAIR:<password>`, and saves only upon `PAIR:OK`.
+  /// connects, verifies `AUTH:<password>` (ESP32 techPin), and saves only upon `AUTH:OK`.
   Future<PairResult> pairAndConnectByExactCredentials({
     required String exactName,
     required String password,
@@ -825,7 +825,8 @@ class BleControllerService extends ChangeNotifier {
     _pairCompleter = completer;
 
     try {
-      final bytes = utf8.encode('PAIR:$cleanPass\n');
+      // ESP32 firmware verifies pairing credentials via AUTH:<techPin>.
+      final bytes = utf8.encode('AUTH:$cleanPass\n');
       final supportsWithoutResp = _txChar!.properties.writeWithoutResponse;
       await _txChar!.write(bytes, withoutResponse: supportsWithoutResp);
     } catch (_) {
@@ -1047,8 +1048,7 @@ class BleControllerService extends ChangeNotifier {
       _safeNotify();
 
       _startRssiPolling();
-      await sendCommand('SYS:STATUS');
-      await Future.delayed(const Duration(milliseconds: 180));
+      await Future.delayed(const Duration(milliseconds: 120));
       if (_telemetry.connected && !_disposed) {
         await sendCommand('SET:GET');
       }
@@ -1233,13 +1233,13 @@ class BleControllerService extends ChangeNotifier {
   }
 
   Future<void> startDg() async {
-    if (await sendCommand('DG:START')) {
+    if (await sendCommand('CMD:START')) {
       _logEvent('Manual Start', 'Start command sent');
     }
   }
 
   Future<void> stopDg() async {
-    if (await sendCommand('DG:STOP')) {
+    if (await sendCommand('CMD:STOP')) {
       _logEvent('Manual Stop', 'Stop command sent');
     }
   }
@@ -1253,7 +1253,7 @@ class BleControllerService extends ChangeNotifier {
   }
 
   Future<void> clearFaults() async {
-    if (await sendCommand('FAULT:CLEAR')) {
+    if (await sendCommand('CMD:RESET')) {
       _logEvent('Fault Reset', 'Clear command sent');
       _emitToast('Fault reset sent');
     }
@@ -1788,6 +1788,9 @@ class BleControllerService extends ChangeNotifier {
     }
 
     if (line == 'AUTH:OK') {
+      _paired = true;
+      _pairRejected = false;
+      _completePair(const PairResult(PairStatus.ok, 'Connected'));
       _completeAuth(const PinAuthResult(PinAuthStatus.ok, 'Unlocked'));
       return;
     }
@@ -1795,11 +1798,21 @@ class BleControllerService extends ChangeNotifier {
       final detail = line.startsWith('AUTH:FAIL:')
           ? 'Incorrect PIN (${line.substring(10)} left)'
           : 'Incorrect PIN';
+      if (_pairCompleter != null && !_pairCompleter!.isCompleted) {
+        _paired = false;
+        _pairRejected = true;
+        _completePair(const PairResult(PairStatus.wrongPassword, 'Wrong controller password'));
+      }
       _completeAuth(PinAuthResult(PinAuthStatus.badPin, detail));
       _completeSave(_SaveAckStatus.authFailed);
       return;
     }
     if (line == 'AUTH:LOCKED') {
+      if (_pairCompleter != null && !_pairCompleter!.isCompleted) {
+        _paired = false;
+        _pairRejected = true;
+        _completePair(const PairResult(PairStatus.locked, 'Controller locked for 60s'));
+      }
       _completeAuth(
         const PinAuthResult(PinAuthStatus.locked, 'Locked for 60s'),
       );
