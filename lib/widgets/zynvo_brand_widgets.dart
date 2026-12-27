@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../theme/zynvo_theme.dart';
+import '../utils/haptics.dart';
 
 /// Bespoke ZYNVO Architectural Monogram — Dual Power Bus Bars + Stepped Sync Bridge
 class ZynvoLogoMark extends StatelessWidget {
@@ -216,7 +217,10 @@ class ObsidianSlidingSegment<T> extends StatelessWidget {
                   return Expanded(
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: () => onChanged(opt.value),
+                      onTap: () {
+                        ZynvoHaptics.select();
+                        onChanged(opt.value);
+                      },
                       child: Center(
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -286,7 +290,12 @@ class _ObsidianIgnitionButtonState extends State<ObsidianIgnitionButton> {
     final ringColor = widget.enabled ? widget.signalColor : p.borderStrong;
 
     return GestureDetector(
-      onTapDown: widget.enabled ? (_) => setState(() => _pressing = true) : null,
+      onTapDown: widget.enabled
+          ? (_) {
+              ZynvoHaptics.heavy();
+              setState(() => _pressing = true);
+            }
+          : null,
       onTapUp: widget.enabled
           ? (_) {
               setState(() => _pressing = false);

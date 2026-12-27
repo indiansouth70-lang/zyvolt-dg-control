@@ -1,7 +1,7 @@
 name: zyvolt_dg_control
 description: ZYNVO AMF & Diesel Generator BLE Controller
 publish_to: 'none'
-version: 2.0.1+5
+version: 2.0.2+6
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -19,6 +19,7 @@ dependencies:
   open_filex: ^4.5.0
   package_info_plus: ^8.0.2
   url_launcher: ^6.3.1
+  flutter_secure_storage: ^9.2.2
 
 dev_dependencies:
   flutter_test:
@@ -41,9 +42,9 @@ flutter_launcher_icons:
   adaptive_icon_foreground: "assets/icon/zynvo_icon_fg.png"
 
 flutter_native_splash:
-  color: "#07090D"
+  color: "#FFFFFF"
   image: "assets/icon/zynvo_splash.png"
   android_12:
-    color: "#07090D"
+    color: "#FFFFFF"
     image: "assets/icon/zynvo_splash.png"
-    icon_background_color: "#07090D"
+    icon_background_color: "#FFFFFF"

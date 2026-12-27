@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../models/controller_models.dart';
 import '../services/ble_controller_service.dart';
 import '../theme/zynvo_theme.dart';
+import '../utils/haptics.dart';
 import '../widgets/zynvo_brand_widgets.dart';
 
 enum _SettingsTab { auto, manual, limits }
@@ -33,6 +34,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _onDigitTap(String digit) async {
     if (_verifying || _pinInput.length >= 4) return;
+    ZynvoHaptics.tap();
     final next = '$_pinInput$digit';
     setState(() {
       _pinInput = next;
@@ -43,6 +45,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() => _verifying = true);
       final result = await widget.ble.unlockSettingsWithControllerPin(next);
       if (!mounted) return;
+      if (result.status != PinAuthStatus.ok) {
+        ZynvoHaptics.error();
+      } else {
+        ZynvoHaptics.heavy();
+      }
       setState(() {
         _verifying = false;
         _pinInput = '';
@@ -291,11 +298,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   borderRadius: BorderRadius.circular(16),
                   onTap: () {
                     if (k == 'CLR') {
+                      ZynvoHaptics.tap();
                       setState(() {
                         _pinInput = '';
                         _pinError = '';
                       });
                     } else if (k == '⌫') {
+                      ZynvoHaptics.tap();
                       if (_pinInput.isNotEmpty) {
                         setState(() {
                           _pinInput = _pinInput.substring(0, _pinInput.length - 1);
@@ -635,8 +644,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap: (_saving || !widget.ble.telemetry.connected)
                     ? null
                     : () async {
+                        ZynvoHaptics.heavy();
                         setState(() => _saving = true);
-                        await widget.ble.saveSettingsToController();
+                        final ok = await widget.ble.saveSettingsToController();
+                        if (!ok) ZynvoHaptics.error();
                         if (mounted) setState(() => _saving = false);
                       },
                 child: AnimatedOpacity(

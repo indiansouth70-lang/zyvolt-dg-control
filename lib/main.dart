@@ -3,13 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'screens/add_controller_screen.dart';
 import 'screens/control_screen.dart';
 import 'screens/faults_about_screens.dart';
+import 'screens/permission_setup_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/ble_controller_service.dart';
 import 'theme/zynvo_theme.dart';
+import 'utils/haptics.dart';
 import 'widgets/zynvo_brand_widgets.dart';
+
+enum _AppStage { splash, permissions, addController, shell }
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,13 +34,43 @@ class ZynvoApp extends StatefulWidget {
 class _ZynvoAppState extends State<ZynvoApp> {
   static const String _prefDark = 'zynvo_dark_mode';
 
+  final BleControllerService _ble = BleControllerService();
+
   bool _isDark = true;
-  bool _showSplash = true;
+  bool _waitingForLoad = false;
+  _AppStage _stage = _AppStage.splash;
 
   @override
   void initState() {
     super.initState();
     _loadTheme();
+    _ble.addListener(_onBleChanged);
+  }
+
+  @override
+  void dispose() {
+    _ble.removeListener(_onBleChanged);
+    _ble.dispose();
+    super.dispose();
+  }
+
+  void _onBleChanged() {
+    if (!mounted) return;
+    if (_waitingForLoad && _ble.hasLoadedSavedData) {
+      _waitingForLoad = false;
+      setState(() {
+        _stage = _ble.savedControllers.isEmpty
+            ? _AppStage.addController
+            : _AppStage.shell;
+      });
+      return;
+    }
+    // If user removed the last saved controller, return to Add Controller flow.
+    if (_stage == _AppStage.shell &&
+        _ble.hasLoadedSavedData &&
+        _ble.savedControllers.isEmpty) {
+      setState(() => _stage = _AppStage.addController);
+    }
   }
 
   Future<void> _loadTheme() async {
@@ -47,22 +82,74 @@ class _ZynvoAppState extends State<ZynvoApp> {
   }
 
   Future<void> _toggleTheme() async {
+    ZynvoHaptics.select();
     final next = !_isDark;
     setState(() => _isDark = next);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_prefDark, next);
   }
 
+  void _onSplashComplete() {
+    if (!mounted) return;
+    setState(() => _stage = _AppStage.permissions);
+  }
+
+  void _onPermissionsReady() {
+    if (!mounted) return;
+    if (!_ble.hasLoadedSavedData) {
+      _waitingForLoad = true;
+      return;
+    }
+    // Zero demo controllers: if none are saved yet, open Add Controller first.
+    final nextStage = _ble.savedControllers.isEmpty
+        ? _AppStage.addController
+        : _AppStage.shell;
+    setState(() => _stage = nextStage);
+  }
+
+  void _onControllerAdded() {
+    if (!mounted) return;
+    setState(() => _stage = _AppStage.shell);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isOpening = _stage == _AppStage.splash;
     final overlayStyle = SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
-      statusBarIconBrightness: _isDark ? Brightness.light : Brightness.dark,
-      systemNavigationBarColor:
-          _isDark ? ZynvoPalette.dark.bg : ZynvoPalette.light.bg,
+      statusBarIconBrightness:
+          isOpening ? Brightness.dark : (_isDark ? Brightness.light : Brightness.dark),
+      statusBarBrightness:
+          isOpening ? Brightness.light : (_isDark ? Brightness.dark : Brightness.light),
+      systemNavigationBarColor: isOpening
+          ? const Color(0xFFFFFFFF)
+          : (_isDark ? ZynvoPalette.dark.bg : ZynvoPalette.light.bg),
       systemNavigationBarIconBrightness:
-          _isDark ? Brightness.light : Brightness.dark,
+          isOpening ? Brightness.dark : (_isDark ? Brightness.light : Brightness.dark),
     );
+
+    final Widget screen = switch (_stage) {
+      _AppStage.splash => SplashScreen(
+          key: const ValueKey('splash'),
+          onComplete: _onSplashComplete,
+        ),
+      _AppStage.permissions => PermissionSetupScreen(
+          key: const ValueKey('permissions'),
+          ble: _ble,
+          onReady: _onPermissionsReady,
+        ),
+      _AppStage.addController => AddControllerScreen(
+          key: const ValueKey('add_controller'),
+          ble: _ble,
+          onConnected: _onControllerAdded,
+        ),
+      _AppStage.shell => ZynvoShell(
+          key: const ValueKey('shell'),
+          ble: _ble,
+          isDark: _isDark,
+          onToggleTheme: _toggleTheme,
+        ),
+    };
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlayStyle,
@@ -73,17 +160,8 @@ class _ZynvoAppState extends State<ZynvoApp> {
         darkTheme: ZynvoTheme.build(true),
         themeMode: _isDark ? ThemeMode.dark : ThemeMode.light,
         home: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 380),
-          child: _showSplash
-              ? SplashScreen(
-                  key: const ValueKey('splash'),
-                  onComplete: () => setState(() => _showSplash = false),
-                )
-              : ZynvoShell(
-                  key: const ValueKey('shell'),
-                  isDark: _isDark,
-                  onToggleTheme: _toggleTheme,
-                ),
+          duration: const Duration(milliseconds: 340),
+          child: screen,
         ),
       ),
     );
@@ -91,11 +169,13 @@ class _ZynvoAppState extends State<ZynvoApp> {
 }
 
 class ZynvoShell extends StatefulWidget {
+  final BleControllerService ble;
   final bool isDark;
   final VoidCallback onToggleTheme;
 
   const ZynvoShell({
     super.key,
+    required this.ble,
     required this.isDark,
     required this.onToggleTheme,
   });
@@ -105,7 +185,7 @@ class ZynvoShell extends StatefulWidget {
 }
 
 class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
-  final BleControllerService _ble = BleControllerService();
+  BleControllerService get _ble => widget.ble;
 
   int _tabIndex = 0;
   int _lastToastNonce = 0;
@@ -128,7 +208,6 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
     _toastTimer?.cancel();
     _otaTimer?.cancel();
     _ble.removeListener(_onBleUpdate);
-    _ble.dispose();
     super.dispose();
   }
 
@@ -176,11 +255,15 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
             actions: [
               if (!info.force)
                 TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
+                  onPressed: () {
+                    ZynvoHaptics.tap();
+                    Navigator.of(ctx).pop();
+                  },
                   child: Text('Later', style: p.bodyStyle(color: p.muted)),
                 ),
               TextButton(
                 onPressed: () {
+                  ZynvoHaptics.heavy();
                   if (!info.force) Navigator.of(ctx).pop();
                   _selectTab(3);
                 },
@@ -225,22 +308,40 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
 
   void _selectTab(int nextIdx) {
     if (nextIdx == _tabIndex) return;
+    ZynvoHaptics.select();
     if (_tabIndex == 1 && nextIdx != 1) {
       _ble.lockSettings(silent: true);
     }
     setState(() => _tabIndex = nextIdx);
   }
 
-  void _openControllersManager({bool startAdding = false}) {
+  void _openAddControllerPage() {
+    ZynvoHaptics.tap();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (routeCtx) => AddControllerScreen(
+          ble: _ble,
+          onConnected: () => Navigator.of(routeCtx).pop(),
+          onCancel: () => Navigator.of(routeCtx).pop(),
+        ),
+      ),
+    );
+  }
+
+  void _openControllersManager() {
+    ZynvoHaptics.tap();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => _ControllersManagerSheet(
         ble: _ble,
-        initialAddMode: startAdding,
+        onAddNew: () {
+          Navigator.of(ctx).pop();
+          _openAddControllerPage();
+        },
       ),
-    ).whenComplete(() => _ble.stopScan());
+    );
   }
 
   @override
@@ -274,7 +375,7 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
                       Expanded(
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: () => _openControllersManager(),
+                          onTap: _openControllersManager,
                           child: Row(
                             children: [
                               Icon(
@@ -353,11 +454,11 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
                         ),
                       ),
 
-                      // Quick Add Controller Button
+                      // Quick Add Controller Button (Exact Name + Password)
                       _HeaderIconButton(
                         icon: Icons.add_rounded,
                         iconColor: p.accent,
-                        onTap: () => _openControllersManager(startAdding: true),
+                        onTap: _openAddControllerPage,
                       ),
                       const SizedBox(width: 8),
                       // BLE Units Button
@@ -366,10 +467,10 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
                             ? Icons.bluetooth_connected_rounded
                             : Icons.bluetooth_rounded,
                         iconColor: t.connected ? p.info : p.textSec,
-                        onTap: () => _openControllersManager(),
+                        onTap: _openControllersManager,
                       ),
                       const SizedBox(width: 8),
-                      // Dark/Light Theme Toggle
+                      // Dark/Light Theme Toggle (preserved inside main app)
                       _HeaderIconButton(
                         icon: widget.isDark
                             ? Icons.wb_sunny_outlined
@@ -502,7 +603,10 @@ class _HeaderIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
     return GestureDetector(
-      onTap: onTap,
+      onTap: () {
+        ZynvoHaptics.tap();
+        onTap();
+      },
       child: Container(
         width: 36,
         height: 36,
@@ -615,34 +719,21 @@ class _SignalBars extends StatelessWidget {
   }
 }
 
-/// Multi-Controller Manager Sheet: Saved Controllers + Add Controller Scanner + Rename/Delete
-class _ControllersManagerSheet extends StatefulWidget {
+/// Multi-Controller Manager Sheet: Saved Verified Controllers + Add via exact credentials
+class _ControllersManagerSheet extends StatelessWidget {
   final BleControllerService ble;
-  final bool initialAddMode;
+  final VoidCallback onAddNew;
 
   const _ControllersManagerSheet({
     required this.ble,
-    this.initialAddMode = false,
+    required this.onAddNew,
   });
 
-  @override
-  State<_ControllersManagerSheet> createState() =>
-      _ControllersManagerSheetState();
-}
-
-class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
-  late bool _addingNew;
-
-  @override
-  void initState() {
-    super.initState();
-    _addingNew = widget.initialAddMode || widget.ble.savedControllers.isEmpty;
-    if (_addingNew) {
-      widget.ble.startScan();
-    }
-  }
-
-  Future<String?> _promptControllerName(String initialName, String title) async {
+  Future<String?> _promptControllerName(
+    BuildContext context,
+    String initialName,
+    String title,
+  ) async {
     return showDialog<String>(
       context: context,
       builder: (_) => _NamePromptDialog(
@@ -652,7 +743,7 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
     );
   }
 
-  Future<void> _confirmDelete(SavedController unit) async {
+  Future<void> _confirmDelete(BuildContext context, SavedController unit) async {
     final p = ZynvoPalette.of(context);
     final ok = await showDialog<bool>(
       context: context,
@@ -667,16 +758,22 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
           style: p.displayStyle(size: 16, weight: FontWeight.w600),
         ),
         content: Text(
-          'Remove "${unit.customName}" from saved controllers?',
+          'Remove "${unit.customName}" and its saved password?',
           style: p.bodyStyle(size: 13, color: p.textSec),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () {
+              ZynvoHaptics.tap();
+              Navigator.of(ctx).pop(false);
+            },
             child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
           ),
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
+            onPressed: () {
+              ZynvoHaptics.heavy();
+              Navigator.of(ctx).pop(true);
+            },
             child: Text(
               'Remove',
               style: p.bodyStyle(color: p.danger, weight: FontWeight.w600),
@@ -686,7 +783,7 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
       ),
     );
     if (ok == true) {
-      await widget.ble.removeSavedController(unit.deviceId);
+      await ble.removeSavedController(unit.deviceId);
     }
   }
 
@@ -695,10 +792,10 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
     final p = ZynvoPalette.of(context);
 
     return AnimatedBuilder(
-      animation: widget.ble,
+      animation: ble,
       builder: (context, _) {
-        final saved = widget.ble.savedControllers;
-        final t = widget.ble.telemetry;
+        final saved = ble.savedControllers;
+        final t = ble.telemetry;
 
         return Container(
           constraints: BoxConstraints(
@@ -727,107 +824,54 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
                 ),
               ),
               const SizedBox(height: 14),
-
-              // Sheet Header
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      if (_addingNew && saved.isNotEmpty)
-                        GestureDetector(
-                          onTap: () {
-                            widget.ble.stopScan();
-                            setState(() => _addingNew = false);
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: Icon(
-                              Icons.arrow_back_ios_new_rounded,
-                              size: 16,
-                              color: p.textSec,
+                  Text(
+                    'Controllers',
+                    style: p.displayStyle(size: 17, weight: FontWeight.w600),
+                  ),
+                  GestureDetector(
+                    onTap: () {
+                      ZynvoHaptics.tap();
+                      onAddNew();
+                    },
+                    child: Container(
+                      height: 34,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.add_rounded, size: 16, color: p.onAccent),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Add Controller',
+                            style: p.bodyStyle(
+                              size: 12,
+                              weight: FontWeight.w600,
+                              color: p.onAccent,
                             ),
                           ),
-                        ),
-                      Text(
-                        _addingNew ? 'Add Controller' : 'Controllers',
-                        style: p.displayStyle(size: 17, weight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
-                  if (_addingNew)
-                    GestureDetector(
-                      onTap: widget.ble.isScanning
-                          ? widget.ble.stopScan
-                          : widget.ble.startScan,
-                      child: Container(
-                        height: 32,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: p.wellBg,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: p.border),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (widget.ble.isScanning)
-                              SizedBox(
-                                width: 12,
-                                height: 12,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 1.8,
-                                  color: p.accent,
-                                ),
-                              )
-                            else
-                              Icon(Icons.refresh_rounded, size: 14, color: p.text),
-                            const SizedBox(width: 6),
-                            Text(
-                              widget.ble.isScanning ? 'Scanning' : 'Scan',
-                              style: p.bodyStyle(size: 12, weight: FontWeight.w600),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  else
-                    GestureDetector(
-                      onTap: () {
-                        setState(() => _addingNew = true);
-                        widget.ble.startScan();
-                      },
-                      child: Container(
-                        height: 34,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: p.accent,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.add_rounded, size: 16, color: p.onAccent),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Add Controller',
-                              style: p.bodyStyle(
-                                size: 12,
-                                weight: FontWeight.w600,
-                                color: p.onAccent,
-                              ),
-                            ),
-                          ],
-                        ),
+                        ],
                       ),
                     ),
+                  ),
                 ],
               ),
-
               const SizedBox(height: 14),
-
-              // Body: Either Saved Controllers List OR Add Controller BLE Scanner
-              if (!_addingNew)
+              if (saved.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Text(
+                    'No controllers added yet',
+                    style: p.bodyStyle(size: 13, color: p.muted),
+                  ),
+                )
+              else
                 Flexible(
                   child: ListView.separated(
                     shrinkWrap: true,
@@ -836,17 +880,18 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
                     itemBuilder: (context, idx) {
                       final unit = saved[idx];
                       final isConnected = t.connected &&
-                          widget.ble.connectedDeviceId == unit.deviceId;
+                          ble.connectedDeviceId == unit.deviceId;
                       return GestureDetector(
-                        onTap: widget.ble.isConnecting
+                        onTap: ble.isConnecting
                             ? null
                             : () async {
+                                ZynvoHaptics.heavy();
                                 if (isConnected) {
                                   if (context.mounted) Navigator.of(context).pop();
                                   return;
                                 }
                                 final ok =
-                                    await widget.ble.connectToSavedController(unit);
+                                    await ble.connectToSavedController(unit);
                                 if (ok && context.mounted) {
                                   Navigator.of(context).pop();
                                 }
@@ -860,7 +905,9 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
                             color: isConnected ? p.ok.withAlpha(22) : p.wellBg,
                             borderRadius: BorderRadius.circular(18),
                             border: Border.all(
-                              color: isConnected ? p.ok.withAlpha(110) : p.border,
+                              color: isConnected
+                                  ? p.ok.withAlpha(110)
+                                  : p.border,
                             ),
                           ),
                           child: Row(
@@ -914,7 +961,10 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
                               ),
                               if (isConnected)
                                 GestureDetector(
-                                  onTap: () => widget.ble.disconnect(),
+                                  onTap: () {
+                                    ZynvoHaptics.heavy();
+                                    ble.disconnect();
+                                  },
                                   child: Container(
                                     margin: const EdgeInsets.only(right: 6),
                                     padding: const EdgeInsets.symmetric(
@@ -948,12 +998,14 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
                                   color: p.textSec,
                                 ),
                                 onPressed: () async {
+                                  ZynvoHaptics.tap();
                                   final nextName = await _promptControllerName(
+                                    context,
                                     unit.customName,
                                     'Rename Controller',
                                   );
                                   if (nextName != null && nextName.isNotEmpty) {
-                                    await widget.ble.renameSavedController(
+                                    await ble.renameSavedController(
                                       unit.deviceId,
                                       nextName,
                                     );
@@ -972,7 +1024,10 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
                                   size: 18,
                                   color: p.muted,
                                 ),
-                                onPressed: () => _confirmDelete(unit),
+                                onPressed: () {
+                                  ZynvoHaptics.tap();
+                                  _confirmDelete(context, unit);
+                                },
                               ),
                             ],
                           ),
@@ -980,102 +1035,6 @@ class _ControllersManagerSheetState extends State<_ControllersManagerSheet> {
                       );
                     },
                   ),
-                )
-              else
-                Flexible(
-                  child: widget.ble.scanResults.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 30),
-                          child: Text(
-                            widget.ble.isScanning
-                                ? 'Searching nearby units...'
-                                : 'No devices found',
-                            style: p.bodyStyle(size: 12.5, color: p.muted),
-                          ),
-                        )
-                      : ListView.separated(
-                          shrinkWrap: true,
-                          itemCount: widget.ble.scanResults.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 8),
-                          itemBuilder: (context, idx) {
-                            final r = widget.ble.scanResults[idx];
-                            final bleName =
-                                r.device.platformName.trim().isNotEmpty
-                                    ? r.device.platformName.trim()
-                                    : r.advertisementData.advName.trim();
-                            final label =
-                                bleName.isNotEmpty ? bleName : 'ZYNVO-DG';
-
-                            return GestureDetector(
-                              onTap: widget.ble.isConnecting
-                                  ? null
-                                  : () async {
-                                      await widget.ble.stopScan();
-                                      if (!mounted) return;
-                                      final chosenName =
-                                          await _promptControllerName(
-                                        label,
-                                        'Add Controller',
-                                      );
-                                      if (chosenName == null) return;
-                                      final ok = await widget.ble.connectToDevice(
-                                        r.device,
-                                        customName: chosenName.isNotEmpty
-                                            ? chosenName
-                                            : label,
-                                        fallbackBleName: label,
-                                      );
-                                      if (ok && context.mounted) {
-                                        Navigator.of(context).pop();
-                                      }
-                                    },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 12,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: p.wellBg,
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(color: p.border),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.add_circle_outline_rounded,
-                                      size: 20,
-                                      color: p.accent,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            label,
-                                            style: p.bodyStyle(
-                                              size: 13,
-                                              weight: FontWeight.w600,
-                                            ),
-                                          ),
-                                          Text(
-                                            r.device.remoteId.str,
-                                            style: p.monoStyle(
-                                              size: 10.5,
-                                              color: p.muted,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    _SignalBars(rssi: r.rssi, color: p.info),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
                 ),
             ],
           ),
@@ -1149,11 +1108,17 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(null),
+          onPressed: () {
+            ZynvoHaptics.tap();
+            Navigator.of(context).pop(null);
+          },
           child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
         ),
         TextButton(
-          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          onPressed: () {
+            ZynvoHaptics.heavy();
+            Navigator.of(context).pop(_ctrl.text.trim());
+          },
           child: Text(
             'Save',
             style: p.bodyStyle(color: p.accent, weight: FontWeight.w600),

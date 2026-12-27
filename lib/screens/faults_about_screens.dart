@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/controller_models.dart';
 import '../services/ble_controller_service.dart';
 import '../theme/zynvo_theme.dart';
+import '../utils/haptics.dart';
 import '../widgets/zynvo_brand_widgets.dart';
 
 enum _LogTab { faults, events }
@@ -44,11 +45,17 @@ class _FaultsScreenState extends State<FaultsScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () {
+              ZynvoHaptics.tap();
+              Navigator.of(ctx).pop(false);
+            },
             child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
           ),
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
+            onPressed: () {
+              ZynvoHaptics.heavy();
+              Navigator.of(ctx).pop(true);
+            },
             child: Text(
               'Clear',
               style: p.bodyStyle(color: p.danger, weight: FontWeight.w600),
@@ -165,7 +172,12 @@ class _FaultsScreenState extends State<FaultsScreen> {
                 ),
                 const SizedBox(height: 14),
                 GestureDetector(
-                  onTap: t.connected ? () => widget.ble.clearFaults() : null,
+                  onTap: t.connected
+                      ? () {
+                          ZynvoHaptics.heavy();
+                          widget.ble.clearFaults();
+                        }
+                      : null,
                   child: AnimatedOpacity(
                     duration: const Duration(milliseconds: 200),
                     opacity: t.connected ? 1.0 : 0.45,
@@ -313,7 +325,7 @@ class AboutScreen extends StatefulWidget {
 }
 
 class _AboutScreenState extends State<AboutScreen> {
-  String _appVersion = '2.0.1';
+  String _appVersion = '2.0.2';
   bool _checkingOta = false;
   bool _downloading = false;
   double _downloadProgress = 0.0;

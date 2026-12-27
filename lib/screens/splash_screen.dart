@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/zynvo_theme.dart';
 import '../widgets/zynvo_brand_widgets.dart';
@@ -45,20 +46,30 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
-    final p = ZynvoPalette.of(context);
+    // Opening screen is always bright regardless of dark/light theme preference.
+    const p = ZynvoPalette.light;
+    const brightBg = Color(0xFFFFFFFF);
 
-    return Scaffold(
-      backgroundColor: p.bg,
-      body: SafeArea(
-        child: Center(
-          child: AnimatedBuilder(
-            animation: _ctrl,
-            builder: (context, _) {
-              final t = _ctrl.value;
-              final markReveal = _easeInterval(t, 0.0, 0.42);
-              final lineSweep = _easeInterval(t, 0.16, 0.64);
-              final wordReveal = _easeInterval(t, 0.22, 0.64);
-              final subReveal = _easeInterval(t, 0.44, 0.78);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+        systemNavigationBarColor: brightBg,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
+        backgroundColor: brightBg,
+        body: SafeArea(
+          child: Center(
+            child: AnimatedBuilder(
+              animation: _ctrl,
+              builder: (context, _) {
+                final t = _ctrl.value;
+                final markReveal = _easeInterval(t, 0.0, 0.42);
+                final lineSweep = _easeInterval(t, 0.16, 0.64);
+                final wordReveal = _easeInterval(t, 0.22, 0.64);
+                final subReveal = _easeInterval(t, 0.44, 0.78);
 
               return Column(
                 mainAxisSize: MainAxisSize.min,
@@ -176,6 +187,7 @@ class _SplashScreenState extends State<SplashScreen>
           ),
         ),
       ),
+    ),
     );
   }
 }

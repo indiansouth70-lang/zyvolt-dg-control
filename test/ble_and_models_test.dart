@@ -181,4 +181,69 @@ void main() {
       );
     });
   });
+
+  group('Exact BLE name matching & PAIR protocol', () {
+    test('exactNameMatches is strictly case-sensitive and rejects partials', () {
+      expect(
+        BleControllerService.exactNameMatches(
+          'ZYVOLT-DG-01',
+          platformName: 'ZYVOLT-DG-01',
+          advName: '',
+        ),
+        isTrue,
+      );
+      expect(
+        BleControllerService.exactNameMatches(
+          'ZYVOLT-DG-01',
+          platformName: '',
+          advName: ' ZYVOLT-DG-01 ',
+        ),
+        isTrue,
+      );
+      expect(
+        BleControllerService.exactNameMatches(
+          'ZYVOLT-DG-01',
+          platformName: 'zyvolt-dg-01',
+          advName: '',
+        ),
+        isFalse,
+      );
+      expect(
+        BleControllerService.exactNameMatches(
+          'ZYVOLT-DG',
+          platformName: 'ZYVOLT-DG-01',
+          advName: '',
+        ),
+        isFalse,
+      );
+      expect(
+        BleControllerService.exactNameMatches(
+          '',
+          platformName: 'ZYVOLT-DG-01',
+          advName: 'ZYVOLT-DG-01',
+        ),
+        isFalse,
+      );
+    });
+
+    test('PAIR:OK / PAIR:FAIL / PAIR:LOCKED update pairing flags cleanly', () {
+      final svc = BleControllerService(autoLoad: false);
+      svc.handleBleLineForTesting('PAIR:OK');
+      expect(svc.paired, isTrue);
+      expect(svc.pairRejected, isFalse);
+
+      svc.handleBleLineForTesting('PAIR:FAIL:2');
+      expect(svc.paired, isFalse);
+      expect(svc.pairRejected, isTrue);
+
+      svc.handleBleLineForTesting('PAIR:OK');
+      expect(svc.paired, isTrue);
+      expect(svc.pairRejected, isFalse);
+
+      svc.handleBleLineForTesting('PAIR:LOCKED');
+      expect(svc.paired, isFalse);
+      expect(svc.pairRejected, isTrue);
+      svc.dispose();
+    });
+  });
 }

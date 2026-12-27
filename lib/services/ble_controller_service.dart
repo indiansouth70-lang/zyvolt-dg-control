@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -12,6 +13,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/controller_models.dart';
+import '../utils/haptics.dart';
 
 enum PinAuthStatus { ok, badPin, locked, noPinSet, notConnected, timeout }
 
@@ -20,6 +22,26 @@ class PinAuthResult {
   final String message;
 
   const PinAuthResult(this.status, this.message);
+}
+
+enum PairStatus {
+  ok,
+  invalidInput,
+  permissionDenied,
+  bluetoothOff,
+  notFound,
+  wrongPassword,
+  locked,
+  incompatible,
+  timeout,
+  failed,
+}
+
+class PairResult {
+  final PairStatus status;
+  final String message;
+
+  const PairResult(this.status, this.message);
 }
 
 enum _SaveAckStatus { saved, error, authFailed, timeout }
@@ -76,9 +98,23 @@ class BleControllerService extends ChangeNotifier {
   static const String _prefLastDeviceName = 'zynvo_last_device_name';
   static const String _prefSavedControllers = 'zynvo_saved_controllers_v1';
   static const String _prefEventLogs = 'zynvo_event_logs_v1';
+  static const String _securePassPrefix = 'zynvo_pair_pass_';
+
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
 
   ControllerTelemetry _telemetry = ControllerTelemetry.offline();
   ControllerTelemetry get telemetry => _telemetry;
+
+  bool _hasLoadedSavedData = false;
+  bool get hasLoadedSavedData => _hasLoadedSavedData;
+
+  bool _paired = false;
+  bool get paired => _paired;
+
+  bool _pairRejected = false;
+  bool get pairRejected => _pairRejected;
 
   List<SavedController> _savedControllers = [];
   List<SavedController> get savedControllers =>
@@ -159,6 +195,7 @@ class BleControllerService extends ChangeNotifier {
   int _lastFaultCode = 0;
   String? _lastFaultDeviceId;
 
+  Completer<PairResult>? _pairCompleter;
   Completer<PinAuthResult>? _authCompleter;
   Completer<bool>? _pinChangeCompleter;
   Completer<_SaveAckStatus>? _settingsSaveCompleter;
@@ -172,6 +209,40 @@ class BleControllerService extends ChangeNotifier {
     if (autoLoad) {
       _loadSavedData();
     }
+  }
+
+  /// Strict case-sensitive exact match against BLE platformName or advName.
+  static bool exactNameMatches(
+    String expectedName, {
+    required String platformName,
+    required String advName,
+  }) {
+    final target = expectedName.trim();
+    if (target.isEmpty) return false;
+    return platformName.trim() == target || advName.trim() == target;
+  }
+
+  Future<void> _saveControllerPassword(String deviceId, String password) async {
+    try {
+      await _secureStorage.write(
+        key: '$_securePassPrefix$deviceId',
+        value: password,
+      );
+    } catch (_) {}
+  }
+
+  Future<String?> _readControllerPassword(String deviceId) async {
+    try {
+      return await _secureStorage.read(key: '$_securePassPrefix$deviceId');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _deleteControllerPassword(String deviceId) async {
+    try {
+      await _secureStorage.delete(key: '$_securePassPrefix$deviceId');
+    } catch (_) {}
   }
 
   void _safeNotify() {
@@ -236,6 +307,7 @@ class BleControllerService extends ChangeNotifier {
     }
 
     _telemetry = _telemetry.copyWith(deviceName: _lastDeviceName);
+    _hasLoadedSavedData = true;
     _safeNotify();
 
     // Silent auto-reconnect only if permissions are already granted and BT is on.
@@ -243,15 +315,14 @@ class BleControllerService extends ChangeNotifier {
   }
 
   Future<void> _trySilentStartupReconnect() async {
-    if (_disposed || _manualDisconnect || _lastDeviceId == null) return;
+    if (_disposed || _manualDisconnect || _pairRejected || _lastDeviceId == null) {
+      return;
+    }
     if (_telemetry.connected || _isConnecting) return;
 
     try {
-      if (Platform.isAndroid) {
-        final scanGranted = await Permission.bluetoothScan.isGranted;
-        final connGranted = await Permission.bluetoothConnect.isGranted;
-        if (!scanGranted || !connGranted) return;
-      }
+      final hasPerm = await hasBlePermissions();
+      if (!hasPerm) return;
 
       final state = await _waitForAdapterState();
       if (state != BluetoothAdapterState.on || _disposed) return;
@@ -261,10 +332,12 @@ class BleControllerService extends ChangeNotifier {
       if (idx < 0) return;
 
       final unit = _savedControllers[idx];
+      final savedPassword = await _readControllerPassword(unit.deviceId);
       await connectToDevice(
         BluetoothDevice.fromId(unit.deviceId),
         customName: unit.customName,
         fallbackBleName: unit.bleName,
+        pairPassword: savedPassword,
         silentOnFailure: true,
       );
     } catch (_) {}
@@ -350,6 +423,7 @@ class BleControllerService extends ChangeNotifier {
     }
     _savedControllers.removeWhere((c) => c.deviceId == deviceId);
     await _persistSavedControllers();
+    await _deleteControllerPassword(deviceId);
 
     if (_lastDeviceId == deviceId || _savedControllers.isEmpty) {
       _cancelReconnect();
@@ -378,12 +452,15 @@ class BleControllerService extends ChangeNotifier {
   Future<bool> connectToSavedController(SavedController unit) async {
     final permitted = await _ensureBlePermissions();
     if (!permitted) return false;
+    final savedPassword = await _readControllerPassword(unit.deviceId);
     final dev = BluetoothDevice.fromId(unit.deviceId);
-    return connectToDevice(
+    final res = await connectToDevice(
       dev,
       customName: unit.customName,
       fallbackBleName: unit.bleName,
+      pairPassword: savedPassword,
     );
+    return res;
   }
 
   void _emitToast(String msg) {
@@ -409,6 +486,23 @@ class BleControllerService extends ChangeNotifier {
     unawaited(_persistEvents());
   }
 
+  Future<bool> hasBlePermissions() async {
+    if (!Platform.isAndroid) return true;
+    final scanGranted = await Permission.bluetoothScan.isGranted;
+    final connGranted = await Permission.bluetoothConnect.isGranted;
+    if (scanGranted && connGranted) return true;
+    return await Permission.locationWhenInUse.isGranted;
+  }
+
+  Future<bool> requestBlePermissions() async {
+    return _ensureBlePermissions();
+  }
+
+  Future<bool> isBluetoothOn() async {
+    final state = await _waitForAdapterState();
+    return state == BluetoothAdapterState.on;
+  }
+
   Future<bool> _ensureBlePermissions() async {
     if (!Platform.isAndroid) return true;
 
@@ -417,16 +511,14 @@ class BleControllerService extends ChangeNotifier {
       Permission.bluetoothConnect,
     ].request();
 
-    final scanStatus = statuses[Permission.bluetoothScan];
-    final connStatus = statuses[Permission.bluetoothConnect];
-    final scanOk = scanStatus?.isGranted ?? false;
-    final connOk = connStatus?.isGranted ?? false;
+    final scanOk = statuses[Permission.bluetoothScan]?.isGranted ?? false;
+    final connOk = statuses[Permission.bluetoothConnect]?.isGranted ?? false;
 
     if (!scanOk || !connOk) {
       // On Android 11 and below, location permission is used for BLE scanning.
       final locStatus = await Permission.locationWhenInUse.request();
       if (!locStatus.isGranted) {
-        _emitToast('Bluetooth permission required');
+        _emitToast('Nearby Devices permission required');
         return false;
       }
       return true;
@@ -524,11 +616,13 @@ class BleControllerService extends ChangeNotifier {
   }
 
   void _scheduleAutoReconnect() {
-    if (_disposed || _manualDisconnect || _lastDeviceId == null) return;
+    if (_disposed || _manualDisconnect || _pairRejected || _lastDeviceId == null) {
+      return;
+    }
     if (_reconnectTimer?.isActive ?? false) return;
 
     _reconnectTimer = Timer.periodic(const Duration(seconds: 8), (timer) async {
-      if (_disposed || _manualDisconnect || _telemetry.connected) {
+      if (_disposed || _manualDisconnect || _pairRejected || _telemetry.connected) {
         _cancelReconnect();
         return;
       }
@@ -550,33 +644,194 @@ class BleControllerService extends ChangeNotifier {
 
       _reconnectAttempts++;
       final unit = _savedControllers[idx];
+      final savedPassword = await _readControllerPassword(unit.deviceId);
       await connectToDevice(
         BluetoothDevice.fromId(unit.deviceId),
         customName: unit.customName,
         fallbackBleName: unit.bleName,
+        pairPassword: savedPassword,
         silentOnFailure: true,
         preserveReconnectState: true,
       );
     });
   }
 
+  /// Scans nearby BLE devices for an exact case-sensitive name match,
+  /// connects, verifies `PAIR:<password>`, and saves only upon `PAIR:OK`.
+  Future<PairResult> pairAndConnectByExactCredentials({
+    required String exactName,
+    required String password,
+  }) async {
+    final targetName = exactName.trim();
+    final targetPass = password.replaceAll(RegExp(r'[\r\n]'), '').trim();
+    if (targetName.isEmpty || targetPass.isEmpty) {
+      ZynvoHaptics.error();
+      return const PairResult(
+        PairStatus.invalidInput,
+        'Enter exact controller name and password',
+      );
+    }
+
+    final permitted = await _ensureBlePermissions();
+    if (!permitted) {
+      ZynvoHaptics.error();
+      return const PairResult(
+        PairStatus.permissionDenied,
+        'Allow Nearby Devices permission first',
+      );
+    }
+
+    final state = await _waitForAdapterState();
+    if (state != BluetoothAdapterState.on) {
+      ZynvoHaptics.error();
+      return const PairResult(
+        PairStatus.bluetoothOff,
+        'Turn on Bluetooth to connect',
+      );
+    }
+
+    await stopScan();
+    _isScanning = true;
+    _safeNotify();
+
+    ScanResult? matched;
+    final foundCompleter = Completer<ScanResult?>();
+
+    try {
+      _scanSub = FlutterBluePlus.scanResults.listen((results) {
+        for (final r in results) {
+          if (exactNameMatches(
+            targetName,
+            platformName: r.device.platformName,
+            advName: r.advertisementData.advName,
+          )) {
+            matched = r;
+            if (!foundCompleter.isCompleted) {
+              foundCompleter.complete(r);
+            }
+            break;
+          }
+        }
+      });
+
+      await FlutterBluePlus.startScan(timeout: const Duration(seconds: 10));
+      matched ??= await foundCompleter.future.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => null,
+      );
+    } catch (_) {
+      ZynvoHaptics.error();
+      return const PairResult(PairStatus.failed, 'Bluetooth scan failed');
+    } finally {
+      await stopScan();
+    }
+
+    if (matched == null) {
+      ZynvoHaptics.error();
+      return PairResult(
+        PairStatus.notFound,
+        'Controller "$targetName" not found nearby',
+      );
+    }
+
+    final matchedPlatform = matched!.device.platformName.trim();
+    final matchedAdv = matched!.advertisementData.advName.trim();
+    final actualBleName =
+        matchedPlatform == targetName ? matchedPlatform : matchedAdv;
+
+    return _connectWithResult(
+      matched!.device,
+      customName: targetName,
+      fallbackBleName: actualBleName.isNotEmpty ? actualBleName : targetName,
+      pairPassword: targetPass,
+      requirePairAck: true,
+    );
+  }
+
+  Future<PairResult> _verifyPairPasswordOnConnectedDevice(
+    String password,
+  ) async {
+    final cleanPass = password.replaceAll(RegExp(r'[\r\n]'), '').trim();
+    if (cleanPass.isEmpty) {
+      return const PairResult(PairStatus.wrongPassword, 'Password is required');
+    }
+    if (_txChar == null) {
+      return const PairResult(PairStatus.failed, 'Controller not ready');
+    }
+
+    _completePair(const PairResult(PairStatus.failed, 'Superseded'));
+    final completer = Completer<PairResult>();
+    _pairCompleter = completer;
+
+    try {
+      final bytes = utf8.encode('PAIR:$cleanPass\n');
+      final supportsWithoutResp = _txChar!.properties.writeWithoutResponse;
+      await _txChar!.write(bytes, withoutResponse: supportsWithoutResp);
+    } catch (_) {
+      _pairCompleter = null;
+      return const PairResult(PairStatus.failed, 'Failed to send password');
+    }
+
+    try {
+      return await completer.future.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => const PairResult(
+          PairStatus.timeout,
+          'Controller did not verify password',
+        ),
+      );
+    } finally {
+      _pairCompleter = null;
+    }
+  }
+
   Future<bool> connectToDevice(
     BluetoothDevice device, {
     String? customName,
     String? fallbackBleName,
+    String? pairPassword,
     bool silentOnFailure = false,
     bool preserveReconnectState = false,
   }) async {
-    if (_isConnecting || _disposed) return false;
+    final res = await _connectWithResult(
+      device,
+      customName: customName,
+      fallbackBleName: fallbackBleName,
+      pairPassword: pairPassword,
+      requirePairAck: (pairPassword != null && pairPassword.trim().isNotEmpty),
+      silentOnFailure: silentOnFailure,
+      preserveReconnectState: preserveReconnectState,
+    );
+    return res.status == PairStatus.ok;
+  }
+
+  Future<PairResult> _connectWithResult(
+    BluetoothDevice device, {
+    String? customName,
+    String? fallbackBleName,
+    String? pairPassword,
+    bool requirePairAck = false,
+    bool silentOnFailure = false,
+    bool preserveReconnectState = false,
+  }) async {
+    if (_isConnecting || _disposed) {
+      return const PairResult(PairStatus.failed, 'Connection busy');
+    }
 
     await stopScan();
     if (!preserveReconnectState) {
       _cancelReconnect();
+      _pairRejected = false;
     }
     _manualDisconnect = false;
-    await disconnect(silent: true, keepManualFlag: true, keepReconnectTimer: preserveReconnectState);
+    await disconnect(
+      silent: true,
+      keepManualFlag: true,
+      keepReconnectTimer: preserveReconnectState,
+    );
 
     _isConnecting = true;
+    _paired = false;
     _rxBuffer = '';
     _safeNotify();
 
@@ -589,7 +844,7 @@ class BleControllerService extends ChangeNotifier {
         try {
           await device.disconnect();
         } catch (_) {}
-        return false;
+        return const PairResult(PairStatus.failed, 'Disposed');
       }
       _device = device;
 
@@ -617,9 +872,15 @@ class BleControllerService extends ChangeNotifier {
         await device.disconnect();
         _device = null;
         _isConnecting = false;
-        if (!silentOnFailure) _emitToast('Incompatible BLE controller');
+        if (!silentOnFailure) {
+          ZynvoHaptics.error();
+          _emitToast('Incompatible BLE controller');
+        }
         _safeNotify();
-        return false;
+        return const PairResult(
+          PairStatus.incompatible,
+          'Incompatible BLE controller',
+        );
       }
 
       _txChar = foundTx;
@@ -636,6 +897,43 @@ class BleControllerService extends ChangeNotifier {
         }
       });
 
+      // Verify PAIR:<password> before marking connected or saving credentials.
+      if (requirePairAck) {
+        final pairRes =
+            await _verifyPairPasswordOnConnectedDevice(pairPassword ?? '');
+        if (pairRes.status != PairStatus.ok) {
+          final rejected = pairRes.status == PairStatus.wrongPassword ||
+              pairRes.status == PairStatus.locked;
+          if (rejected) {
+            _pairRejected = true;
+            _cancelReconnect();
+          }
+          try {
+            await device.disconnect();
+          } catch (_) {}
+          _device = null;
+          _txChar = null;
+          _rxChar = null;
+          _paired = false;
+          _isConnecting = false;
+          await _connSub?.cancel();
+          _connSub = null;
+          await _rxSub?.cancel();
+          _rxSub = null;
+          if (!silentOnFailure || rejected) {
+            ZynvoHaptics.error();
+            _emitToast(pairRes.message);
+          }
+          _safeNotify();
+          return pairRes;
+        }
+        _paired = true;
+        _pairRejected = false;
+        await Future.delayed(const Duration(milliseconds: 120));
+      } else {
+        _paired = true;
+      }
+
       final id = device.remoteId.str;
       if (_lastFaultDeviceId != id) {
         _lastFaultCode = 0;
@@ -649,7 +947,7 @@ class BleControllerService extends ChangeNotifier {
           ? platformName
           : ((fallbackBleName != null && fallbackBleName.trim().isNotEmpty)
               ? fallbackBleName.trim()
-              : 'ZYNVO-DG');
+              : (customName?.trim() ?? 'Controller'));
 
       final existingIdx = _savedControllers.indexWhere((c) => c.deviceId == id);
       final displayName = (customName != null && customName.trim().isNotEmpty)
@@ -663,6 +961,9 @@ class BleControllerService extends ChangeNotifier {
         bleName: bleName,
         customName: displayName,
       );
+      if (pairPassword != null && pairPassword.trim().isNotEmpty) {
+        await _saveControllerPassword(id, pairPassword.trim());
+      }
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_prefLastDeviceId, id);
@@ -679,8 +980,9 @@ class BleControllerService extends ChangeNotifier {
         rssi: -58,
       );
       _isConnecting = false;
-      _logEvent('BLE Linked', 'Connected to $displayName');
+      _logEvent('BLE Paired', 'Connected to $displayName');
       _emitToast('Connected to $displayName');
+      ZynvoHaptics.heavy();
       _safeNotify();
 
       _startRssiPolling();
@@ -689,15 +991,19 @@ class BleControllerService extends ChangeNotifier {
       if (_telemetry.connected && !_disposed) {
         await sendCommand('SET:GET');
       }
-      return true;
+      return const PairResult(PairStatus.ok, 'Connected');
     } catch (_) {
       _device = null;
       _txChar = null;
       _rxChar = null;
+      _paired = false;
       _isConnecting = false;
-      if (!silentOnFailure) _emitToast('Connection failed');
+      if (!silentOnFailure) {
+        ZynvoHaptics.error();
+        _emitToast('Connection failed');
+      }
       _safeNotify();
-      return false;
+      return const PairResult(PairStatus.failed, 'Connection failed');
     }
   }
 
@@ -714,6 +1020,9 @@ class BleControllerService extends ChangeNotifier {
   }
 
   void _failPendingCompleters() {
+    _completePair(
+      const PairResult(PairStatus.failed, 'Controller disconnected'),
+    );
     _completeAuth(
       const PinAuthResult(PinAuthStatus.notConnected, 'Controller disconnected'),
     );
@@ -734,6 +1043,7 @@ class BleControllerService extends ChangeNotifier {
     _rxChar = null;
     _device = null;
     _connectedDeviceId = null;
+    _paired = false;
     _rxBuffer = '';
     _failPendingCompleters();
     lockSettings(silent: true);
@@ -745,7 +1055,7 @@ class BleControllerService extends ChangeNotifier {
     _telemetry = ControllerTelemetry.offline(deviceName: _lastDeviceName);
     _safeNotify();
 
-    if (!_manualDisconnect) {
+    if (!_manualDisconnect && !_pairRejected) {
       _scheduleAutoReconnect();
     }
   }
@@ -768,6 +1078,7 @@ class BleControllerService extends ChangeNotifier {
     await _rxSub?.cancel();
     _rxSub = null;
     _rxBuffer = '';
+    _paired = false;
     _failPendingCompleters();
     lockSettings(silent: true);
 
@@ -1216,6 +1527,33 @@ class BleControllerService extends ChangeNotifier {
       return;
     }
 
+    if (line == 'PAIR:OK') {
+      _paired = true;
+      _pairRejected = false;
+      _completePair(const PairResult(PairStatus.ok, 'Paired'));
+      return;
+    }
+    if (line == 'PAIR:LOCKED') {
+      _paired = false;
+      _pairRejected = true;
+      _completePair(
+        const PairResult(
+          PairStatus.locked,
+          'Pairing locked on controller',
+        ),
+      );
+      return;
+    }
+    if (line.startsWith('PAIR:FAIL')) {
+      _paired = false;
+      _pairRejected = true;
+      final msg = line.startsWith('PAIR:FAIL:')
+          ? 'Wrong password (${line.substring(10)} left)'
+          : 'Wrong controller password';
+      _completePair(PairResult(PairStatus.wrongPassword, msg));
+      return;
+    }
+
     if (line == 'AUTH:OK') {
       _completeAuth(const PinAuthResult(PinAuthStatus.ok, 'Unlocked'));
       return;
@@ -1243,6 +1581,10 @@ class BleControllerService extends ChangeNotifier {
       return;
     }
     if (line == 'ERR:UNPAIRED') {
+      _paired = false;
+      _completePair(
+        const PairResult(PairStatus.wrongPassword, 'Controller password required'),
+      );
       _completeAuth(
         const PinAuthResult(
           PinAuthStatus.notConnected,
@@ -1274,6 +1616,12 @@ class BleControllerService extends ChangeNotifier {
     }
     if (line.startsWith('SETDATA:')) {
       _parseSettingsPacket(line.substring(8));
+    }
+  }
+
+  void _completePair(PairResult result) {
+    if (_pairCompleter != null && !_pairCompleter!.isCompleted) {
+      _pairCompleter!.complete(result);
     }
   }
 

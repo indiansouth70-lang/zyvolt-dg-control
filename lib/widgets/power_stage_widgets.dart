@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../models/controller_models.dart';
 import '../theme/zynvo_theme.dart';
+import '../utils/haptics.dart';
 import 'zynvo_brand_widgets.dart';
 
 /// 3D Hardware Stage with Pixel-Aligned Live Electrical & Mechanical Animations
@@ -670,7 +671,10 @@ class _SourceNodeButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
     return GestureDetector(
-      onTap: onTap,
+      onTap: () {
+        ZynvoHaptics.select();
+        onTap();
+      },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 220),
         width: 44,

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/controller_models.dart';
 import '../services/ble_controller_service.dart';
 import '../theme/zynvo_theme.dart';
+import '../utils/haptics.dart';
 import '../widgets/power_stage_widgets.dart';
 import '../widgets/zynvo_brand_widgets.dart';
 
@@ -54,11 +55,17 @@ class _ControlScreenState extends State<ControlScreen> {
         content: Text(body, style: p.bodyStyle(size: 13, color: p.textSec)),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () {
+              ZynvoHaptics.tap();
+              Navigator.of(ctx).pop(false);
+            },
             child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
           ),
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
+            onPressed: () {
+              ZynvoHaptics.heavy();
+              Navigator.of(ctx).pop(true);
+            },
             child: Text('Reset', style: p.bodyStyle(color: p.accent, weight: FontWeight.w600)),
           ),
         ],
@@ -454,9 +461,12 @@ class _ControlScreenState extends State<ControlScreen> {
                   active: t.loadSource == LoadSource.mains,
                   enabled: t.connected && t.mainsPresent && t.faultCode == 0,
                   accentColor: p.info,
-                  onTap: () => widget.ble.toggleMainsContactor(
-                    t.loadSource != LoadSource.mains,
-                  ),
+                  onTap: () {
+                    ZynvoHaptics.heavy();
+                    widget.ble.toggleMainsContactor(
+                      t.loadSource != LoadSource.mains,
+                    );
+                  },
                 ),
               ),
               const SizedBox(width: 10),
@@ -469,9 +479,12 @@ class _ControlScreenState extends State<ControlScreen> {
                       t.engineState == EngineState.running &&
                       t.faultCode == 0,
                   accentColor: p.ok,
-                  onTap: () => widget.ble.toggleDgContactor(
-                    t.loadSource != LoadSource.dg,
-                  ),
+                  onTap: () {
+                    ZynvoHaptics.heavy();
+                    widget.ble.toggleDgContactor(
+                      t.loadSource != LoadSource.dg,
+                    );
+                  },
                 ),
               ),
             ],
