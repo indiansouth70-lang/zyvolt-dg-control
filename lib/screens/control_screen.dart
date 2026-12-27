@@ -405,19 +405,24 @@ class _ControlScreenState extends State<ControlScreen> {
 
         const SizedBox(height: 12),
 
-        // Gliding Alloy Mode Switch: Auto AMF | Manual
+        // Gliding Alloy Mode Switch: OFF | Manual | Auto AMF
         ObsidianSlidingSegment<ControlMode>(
-          value: t.mode == ControlMode.manual ? ControlMode.manual : ControlMode.auto,
+          value: t.mode,
           options: [
             SegmentOption(
-              value: ControlMode.auto,
-              label: 'Auto AMF',
-              dotColor: p.accent,
+              value: ControlMode.off,
+              label: 'OFF',
+              dotColor: p.danger,
             ),
             SegmentOption(
               value: ControlMode.manual,
               label: 'Manual',
               dotColor: p.info,
+            ),
+            SegmentOption(
+              value: ControlMode.auto,
+              label: 'Auto AMF',
+              dotColor: p.accent,
             ),
           ],
           onChanged: (nextMode) async {
@@ -426,7 +431,15 @@ class _ControlScreenState extends State<ControlScreen> {
               ZynvoHaptics.error();
               return;
             }
-            if (t.connected && isActiveOperation) {
+            if (t.connected && nextMode == ControlMode.off) {
+              final ok = await _confirmAction(
+                title: 'Turn System OFF?',
+                body:
+                    'This will open all contactors and stop the engine safely. Continue?',
+                confirmLabel: 'Turn OFF',
+              );
+              if (!ok) return;
+            } else if (t.connected && isActiveOperation) {
               final targetLabel =
                   nextMode == ControlMode.manual ? 'Manual' : 'Auto AMF';
               final ok = await _confirmAction(

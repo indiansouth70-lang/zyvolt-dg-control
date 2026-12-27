@@ -48,7 +48,7 @@ class ControllerTelemetry {
       connected: false,
       deviceName: deviceName,
       rssi: -99,
-      mode: ControlMode.auto,
+      mode: ControlMode.manual,
       engineState: EngineState.offline,
       loadSource: LoadSource.none,
       mainsVoltage: 0,
@@ -96,6 +96,7 @@ class ControllerTelemetry {
     if (faultCode != 0 && faultName != null && faultName!.isNotEmpty) {
       return faultName!;
     }
+    if (mode == ControlMode.off) return 'System Off';
     if (loadSource == LoadSource.dg) return 'DG On Load';
     if (loadSource == LoadSource.mains) return 'Mains On Load';
     if (engineState == EngineState.cranking) return 'Cranking DG';

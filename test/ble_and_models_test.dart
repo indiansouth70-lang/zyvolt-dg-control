@@ -15,9 +15,19 @@ void main() {
       final t = ControllerTelemetry.offline();
       expect(t.connected, isFalse);
       expect(t.deviceName, 'No Controller');
+      expect(t.mode, ControlMode.manual);
       expect(t.acStatusLabel, 'Idle');
       expect(t.loadBannerLabel, 'Disconnected');
       expect(t.serviceRemainingHours, 250);
+    });
+
+    test('loadBannerLabel returns System Off when connected in OFF mode', () {
+      final t = ControllerTelemetry.offline().copyWith(
+        connected: true,
+        mode: ControlMode.off,
+        engineState: EngineState.standby,
+      );
+      expect(t.loadBannerLabel, 'System Off');
     });
 
     test('acStatusLabel uses real frequency when provided', () {
