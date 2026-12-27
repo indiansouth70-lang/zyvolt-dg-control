@@ -4,11 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/add_controller_screen.dart';
+import 'screens/app_lock_screen.dart';
 import 'screens/control_screen.dart';
 import 'screens/faults_about_screens.dart';
 import 'screens/permission_setup_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/splash_screen.dart';
+import 'services/app_lock_service.dart';
 import 'services/ble_controller_service.dart';
 import 'theme/zynvo_theme.dart';
 import 'utils/haptics.dart';
@@ -31,10 +33,11 @@ class ZynvoApp extends StatefulWidget {
   State<ZynvoApp> createState() => _ZynvoAppState();
 }
 
-class _ZynvoAppState extends State<ZynvoApp> {
+class _ZynvoAppState extends State<ZynvoApp> with WidgetsBindingObserver {
   static const String _prefDark = 'zynvo_dark_mode';
 
   final BleControllerService _ble = BleControllerService();
+  final AppLockService _appLock = AppLockService();
 
   bool _isDark = true;
   bool _waitingForLoad = false;
@@ -43,15 +46,31 @@ class _ZynvoAppState extends State<ZynvoApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadTheme();
     _ble.addListener(_onBleChanged);
+    _appLock.addListener(_onLockChanged);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ble.removeListener(_onBleChanged);
+    _appLock.removeListener(_onLockChanged);
     _ble.dispose();
+    _appLock.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _appLock.lockIfEnabled();
+    }
+  }
+
+  void _onLockChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onBleChanged() {
@@ -115,6 +134,7 @@ class _ZynvoAppState extends State<ZynvoApp> {
   @override
   Widget build(BuildContext context) {
     final isOpening = _stage == _AppStage.splash;
+    final lockedOut = !isOpening && _appLock.enabled && !_appLock.unlocked;
     final overlayStyle = SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness:
@@ -128,28 +148,34 @@ class _ZynvoAppState extends State<ZynvoApp> {
           isOpening ? Brightness.dark : (_isDark ? Brightness.light : Brightness.dark),
     );
 
-    final Widget screen = switch (_stage) {
-      _AppStage.splash => SplashScreen(
-          key: const ValueKey('splash'),
-          onComplete: _onSplashComplete,
-        ),
-      _AppStage.permissions => PermissionSetupScreen(
-          key: const ValueKey('permissions'),
-          ble: _ble,
-          onReady: _onPermissionsReady,
-        ),
-      _AppStage.addController => AddControllerScreen(
-          key: const ValueKey('add_controller'),
-          ble: _ble,
-          onConnected: _onControllerAdded,
-        ),
-      _AppStage.shell => ZynvoShell(
-          key: const ValueKey('shell'),
-          ble: _ble,
-          isDark: _isDark,
-          onToggleTheme: _toggleTheme,
-        ),
-    };
+    final Widget screen = lockedOut
+        ? AppLockScreen(
+            key: const ValueKey('app_lock'),
+            appLock: _appLock,
+          )
+        : switch (_stage) {
+            _AppStage.splash => SplashScreen(
+                key: const ValueKey('splash'),
+                onComplete: _onSplashComplete,
+              ),
+            _AppStage.permissions => PermissionSetupScreen(
+                key: const ValueKey('permissions'),
+                ble: _ble,
+                onReady: _onPermissionsReady,
+              ),
+            _AppStage.addController => AddControllerScreen(
+                key: const ValueKey('add_controller'),
+                ble: _ble,
+                onConnected: _onControllerAdded,
+              ),
+            _AppStage.shell => ZynvoShell(
+                key: const ValueKey('shell'),
+                ble: _ble,
+                appLock: _appLock,
+                isDark: _isDark,
+                onToggleTheme: _toggleTheme,
+              ),
+          };
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlayStyle,
@@ -170,12 +196,14 @@ class _ZynvoAppState extends State<ZynvoApp> {
 
 class ZynvoShell extends StatefulWidget {
   final BleControllerService ble;
+  final AppLockService appLock;
   final bool isDark;
   final VoidCallback onToggleTheme;
 
   const ZynvoShell({
     super.key,
     required this.ble,
+    required this.appLock,
     required this.isDark,
     required this.onToggleTheme,
   });
@@ -306,8 +334,50 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
     });
   }
 
-  void _selectTab(int nextIdx) {
+  Future<void> _selectTab(int nextIdx) async {
     if (nextIdx == _tabIndex) return;
+    if (_tabIndex == 1 && _ble.hasUnsavedSettingsChanges) {
+      final p = ZynvoPalette.of(context);
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: p.borderStrong),
+          ),
+          title: Text(
+            'Unsaved Settings',
+            style: p.displayStyle(size: 16, weight: FontWeight.w600),
+          ),
+          content: Text(
+            'You edited settings without saving to the controller. Discard changes and leave?',
+            style: p.bodyStyle(size: 13, color: p.textSec),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                ZynvoHaptics.tap();
+                Navigator.of(ctx).pop(false);
+              },
+              child: Text('Stay', style: p.bodyStyle(color: p.muted)),
+            ),
+            TextButton(
+              onPressed: () {
+                ZynvoHaptics.heavy();
+                Navigator.of(ctx).pop(true);
+              },
+              child: Text(
+                'Discard & Leave',
+                style: p.bodyStyle(color: p.danger, weight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (discard != true) return;
+      _ble.discardSettingsChanges(notify: false);
+    }
     ZynvoHaptics.select();
     if (_tabIndex == 1 && nextIdx != 1) {
       _ble.lockSettings(silent: true);
@@ -356,7 +426,7 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
         ),
       1 => SettingsScreen(ble: _ble),
       2 => FaultsScreen(ble: _ble),
-      _ => AboutScreen(ble: _ble),
+      _ => AboutScreen(ble: _ble, appLock: widget.appLock),
     };
 
     return Scaffold(

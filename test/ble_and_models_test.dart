@@ -246,4 +246,60 @@ void main() {
       svc.dispose();
     });
   });
+
+  group('Industrial safety guards', () {
+    test('validateLimitParams rejects inverted Mains and DG voltage limits', () {
+      final valid = ZynvoDefaults.limitParams();
+      expect(BleControllerService.validateLimitParams(valid), isNull);
+
+      final badMains = valid
+          .map((p) => p.id == 'mains_uv' ? p.copyWith(value: 260) : p)
+          .toList();
+      expect(
+        BleControllerService.validateLimitParams(badMains),
+        contains('Mains UV'),
+      );
+
+      final badDg = valid
+          .map((p) => p.id == 'dg_ov' ? p.copyWith(value: 190) : p)
+          .toList();
+      expect(
+        BleControllerService.validateLimitParams(badDg),
+        contains('DG UV'),
+      );
+    });
+
+    test('tracks unsaved settings changes, discards cleanly, and flags high crank', () {
+      final svc = BleControllerService(autoLoad: false);
+      svc.handleBleLineForTesting(
+        'SETDATA:A=5,5,5,3,5,5,10,3;M=5,5,5,3,5,10,3;L=180,260,190,255,11,250,1,1',
+      );
+      expect(svc.hasUnsavedSettingsChanges, isFalse);
+      expect(svc.hasHighCrankDurationWarning, isFalse);
+
+      svc.updateAutoParam('crank_on', 20);
+      expect(svc.hasUnsavedSettingsChanges, isTrue);
+      expect(svc.hasHighCrankDurationWarning, isTrue);
+
+      svc.discardSettingsChanges();
+      expect(svc.hasUnsavedSettingsChanges, isFalse);
+      expect(svc.hasHighCrankDurationWarning, isFalse);
+      expect(svc.autoTimers.firstWhere((p) => p.id == 'crank_on').value, 5);
+      svc.dispose();
+    });
+
+    test('records fault timestamp on live fault and clears when fault resolves', () {
+      final svc = BleControllerService(autoLoad: false);
+      expect(svc.lastFaultTimeString, isNull);
+      svc.handleBleLineForTesting(
+        '{"m":"MANUAL","e":"RUN","l":"NONE","mv":0,"gv":180,"mp":0,"dp":1,"f":2,"s":"Under Voltage"}',
+      );
+      expect(svc.lastFaultTimeString, isNotNull);
+      svc.handleBleLineForTesting(
+        '{"m":"MANUAL","e":"OFF","l":"NONE","mv":230,"gv":0,"mp":1,"dp":0,"f":0,"s":""}',
+      );
+      expect(svc.lastFaultTimeString, isNull);
+      svc.dispose();
+    });
+  });
 }

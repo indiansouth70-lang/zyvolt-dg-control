@@ -136,59 +136,191 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _handleLockTap() async {
+    ZynvoHaptics.tap();
+    if (!widget.ble.hasUnsavedSettingsChanges) {
+      widget.ble.lockSettings();
+      return;
+    }
+    final p = ZynvoPalette.of(context);
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: p.borderStrong),
+        ),
+        title: Text(
+          'Unsaved Changes',
+          style: p.displayStyle(size: 16, weight: FontWeight.w600),
+        ),
+        content: Text(
+          'You have unsaved settings changes. Discard them and lock?',
+          style: p.bodyStyle(size: 13, color: p.textSec),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              ZynvoHaptics.tap();
+              Navigator.of(ctx).pop(false);
+            },
+            child: Text('Stay', style: p.bodyStyle(color: p.muted)),
+          ),
+          TextButton(
+            onPressed: () {
+              ZynvoHaptics.heavy();
+              Navigator.of(ctx).pop(true);
+            },
+            child: Text(
+              'Discard & Lock',
+              style: p.bodyStyle(color: p.danger, weight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (discard == true) {
+      widget.ble.discardSettingsChanges(notify: false);
+      widget.ble.lockSettings();
+    }
+  }
+
+  String _formatCountdown(int seconds) {
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
     final unlocked = widget.ble.settingsUnlocked;
+    final dirty = widget.ble.hasUnsavedSettingsChanges;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
-      physics: const BouncingScrollPhysics(),
-      children: [
-        // Header Row
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Settings',
-                style: p.displayStyle(size: 20, weight: FontWeight.w600),
-              ),
-              if (unlocked)
-                GestureDetector(
-                  onTap: () => widget.ble.lockSettings(),
-                  child: Container(
-                    height: 30,
-                    padding: const EdgeInsets.symmetric(horizontal: 11),
-                    decoration: BoxDecoration(
-                      color: p.isDark
-                          ? Colors.white.withAlpha(15)
-                          : const Color(0xFF121316).withAlpha(15),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: p.border),
+    return Listener(
+      onPointerDown: (_) {
+        if (unlocked) widget.ble.touchSettingsActivity();
+      },
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
+        physics: const BouncingScrollPhysics(),
+        children: [
+          // Header Row
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Settings',
+                      style: p.displayStyle(size: 20, weight: FontWeight.w600),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.lock_outline_rounded, size: 13, color: p.textSec),
-                        const SizedBox(width: 5),
-                        Text(
-                          'Lock',
-                          style: p.bodyStyle(size: 11.5, color: p.textSec),
+                    if (unlocked && dirty) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
                         ),
-                      ],
-                    ),
-                  ),
+                        decoration: BoxDecoration(
+                          color: p.warning.withAlpha(24),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          'Unsaved',
+                          style: p.monoStyle(
+                            size: 9.5,
+                            weight: FontWeight.w700,
+                            color: p.warning,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-            ],
+                if (unlocked)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        height: 30,
+                        padding: const EdgeInsets.symmetric(horizontal: 9),
+                        decoration: BoxDecoration(
+                          color: widget.ble.settingsAutoLockSeconds <= 20
+                              ? p.warning.withAlpha(24)
+                              : p.wellBg,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: widget.ble.settingsAutoLockSeconds <= 20
+                                ? p.warning.withAlpha(110)
+                                : p.border,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.timer_outlined,
+                              size: 12.5,
+                              color: widget.ble.settingsAutoLockSeconds <= 20
+                                  ? p.warning
+                                  : p.muted,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _formatCountdown(widget.ble.settingsAutoLockSeconds),
+                              style: p.monoStyle(
+                                size: 10.5,
+                                weight: FontWeight.w600,
+                                color: widget.ble.settingsAutoLockSeconds <= 20
+                                    ? p.warning
+                                    : p.textSec,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        onTap: _handleLockTap,
+                        child: Container(
+                          height: 30,
+                          padding: const EdgeInsets.symmetric(horizontal: 11),
+                          decoration: BoxDecoration(
+                            color: p.isDark
+                                ? Colors.white.withAlpha(15)
+                                : const Color(0xFF121316).withAlpha(15),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: p.border),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.lock_outline_rounded, size: 13, color: p.textSec),
+                              const SizedBox(width: 5),
+                              Text(
+                                'Lock',
+                                style: p.bodyStyle(size: 11.5, color: p.textSec),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
           ),
-        ),
 
-        const SizedBox(height: 14),
+          const SizedBox(height: 14),
 
-        if (!unlocked) _buildPinGate(p) else _buildUnlockedBody(p),
-      ],
+          if (!unlocked) _buildPinGate(p) else _buildUnlockedBody(p),
+        ],
+      ),
     );
   }
 
@@ -604,6 +736,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
 
+        if (widget.ble.settingsValidationError != null) ...[
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+            decoration: BoxDecoration(
+              color: p.danger.withAlpha(22),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: p.danger.withAlpha(105)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.error_outline_rounded, size: 17, color: p.danger),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.ble.settingsValidationError!,
+                    style: p.bodyStyle(
+                      size: 12,
+                      weight: FontWeight.w500,
+                      color: p.danger,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ] else if (widget.ble.hasHighCrankDurationWarning) ...[
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+            decoration: BoxDecoration(
+              color: p.warning.withAlpha(22),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: p.warning.withAlpha(105)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, size: 17, color: p.warning),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Crank duration is above 15s — risk of starter overheating.',
+                    style: p.bodyStyle(
+                      size: 12,
+                      weight: FontWeight.w500,
+                      color: p.warning,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+
         const SizedBox(height: 14),
 
         // Bottom Reset + Save to Controller Row
@@ -641,9 +829,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: GestureDetector(
-                onTap: (_saving || !widget.ble.telemetry.connected)
+                onTap: (_saving ||
+                        !widget.ble.telemetry.connected ||
+                        widget.ble.settingsValidationError != null)
                     ? null
                     : () async {
+                        if (widget.ble.hasHighCrankDurationWarning) {
+                          final proceed = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              backgroundColor: p.surface,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                                side: BorderSide(color: p.warning.withAlpha(120)),
+                              ),
+                              title: Text(
+                                'High Crank Duration',
+                                style: p.displayStyle(
+                                  size: 16,
+                                  weight: FontWeight.w600,
+                                ),
+                              ),
+                              content: Text(
+                                'Crank duration exceeds 15 seconds. Extended cranking can overheat the starter motor. Save anyway?',
+                                style: p.bodyStyle(size: 13, color: p.textSec),
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () {
+                                    ZynvoHaptics.tap();
+                                    Navigator.of(ctx).pop(false);
+                                  },
+                                  child: Text(
+                                    'Cancel',
+                                    style: p.bodyStyle(color: p.muted),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () {
+                                    ZynvoHaptics.heavy();
+                                    Navigator.of(ctx).pop(true);
+                                  },
+                                  child: Text(
+                                    'Save Anyway',
+                                    style: p.bodyStyle(
+                                      color: p.warning,
+                                      weight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (proceed != true) return;
+                        }
                         ZynvoHaptics.heavy();
                         setState(() => _saving = true);
                         final ok = await widget.ble.saveSettingsToController();
@@ -652,7 +891,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       },
                 child: AnimatedOpacity(
                   duration: const Duration(milliseconds: 180),
-                  opacity: widget.ble.telemetry.connected ? 1.0 : 0.45,
+                  opacity: (widget.ble.telemetry.connected &&
+                          widget.ble.settingsValidationError == null)
+                      ? 1.0
+                      : 0.45,
                   child: Container(
                     height: 46,
                     decoration: BoxDecoration(

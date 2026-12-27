@@ -260,13 +260,14 @@ class ObsidianSlidingSegment<T> extends StatelessWidget {
   }
 }
 
-/// Tactile Circular Push-to-Start / Push-to-Stop Machined Ignition Dial
+/// Tactile Circular Press-and-Hold (1.2s) Machined Ignition Dial with Progress Ring
 class ObsidianIgnitionButton extends StatefulWidget {
   final String label;
   final IconData icon;
   final Color signalColor;
   final bool enabled;
   final VoidCallback onPressed;
+  final Duration holdDuration;
 
   const ObsidianIgnitionButton({
     super.key,
@@ -275,104 +276,243 @@ class ObsidianIgnitionButton extends StatefulWidget {
     required this.signalColor,
     required this.enabled,
     required this.onPressed,
+    this.holdDuration = const Duration(milliseconds: 1200),
   });
 
   @override
   State<ObsidianIgnitionButton> createState() => _ObsidianIgnitionButtonState();
 }
 
-class _ObsidianIgnitionButtonState extends State<ObsidianIgnitionButton> {
+class _ObsidianIgnitionButtonState extends State<ObsidianIgnitionButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _holdCtrl;
   bool _pressing = false;
+  int _lastPulseStep = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _holdCtrl = AnimationController(
+      vsync: this,
+      duration: widget.holdDuration,
+    )
+      ..addListener(_onHoldTick)
+      ..addStatusListener(_onHoldStatus);
+  }
+
+  @override
+  void didUpdateWidget(covariant ObsidianIgnitionButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled && (_pressing || _holdCtrl.value > 0)) {
+      _cancelHold();
+    }
+  }
+
+  @override
+  void dispose() {
+    _holdCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onHoldTick() {
+    if (!_pressing) return;
+    final step = (_holdCtrl.value * 4).floor();
+    if (step > _lastPulseStep && step < 4) {
+      _lastPulseStep = step;
+      ZynvoHaptics.tap();
+    }
+  }
+
+  void _onHoldStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _pressing) {
+      _pressing = false;
+      _lastPulseStep = 0;
+      ZynvoHaptics.heavy();
+      widget.onPressed();
+      _holdCtrl.reverse();
+    }
+  }
+
+  void _startHold() {
+    if (!widget.enabled) return;
+    ZynvoHaptics.tap();
+    _lastPulseStep = 0;
+    setState(() => _pressing = true);
+    _holdCtrl.forward(from: 0);
+  }
+
+  void _cancelHold() {
+    if (!_pressing && _holdCtrl.value == 0) return;
+    setState(() => _pressing = false);
+    _lastPulseStep = 0;
+    _holdCtrl.animateBack(
+      0,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
     final ringColor = widget.enabled ? widget.signalColor : p.borderStrong;
 
-    return GestureDetector(
-      onTapDown: widget.enabled
-          ? (_) {
-              ZynvoHaptics.heavy();
-              setState(() => _pressing = true);
-            }
-          : null,
-      onTapUp: widget.enabled
-          ? (_) {
-              setState(() => _pressing = false);
-              widget.onPressed();
-            }
-          : null,
-      onTapCancel: () => setState(() => _pressing = false),
-      child: AnimatedScale(
-        duration: const Duration(milliseconds: 110),
-        scale: _pressing ? 0.94 : 1.0,
-        child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 220),
-          opacity: widget.enabled ? 1.0 : 0.48,
-          child: Container(
-            width: 84,
-            height: 84,
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: p.wellBg,
-              border: Border.all(
-                color: ringColor.withAlpha(widget.enabled ? 185 : 90),
-                width: 1.8,
-              ),
-              boxShadow: widget.enabled
-                  ? [
-                      BoxShadow(
-                        color: widget.signalColor.withAlpha(55),
-                        blurRadius: 18,
-                        spreadRadius: 1,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GestureDetector(
+          onTapDown: widget.enabled ? (_) => _startHold() : null,
+          onTapUp: widget.enabled ? (_) => _cancelHold() : null,
+          onTapCancel: _cancelHold,
+          child: AnimatedBuilder(
+            animation: _holdCtrl,
+            builder: (context, child) {
+              return Transform.scale(
+                scale: _pressing ? 0.94 : 1.0,
+                child: SizedBox(
+                  width: 90,
+                  height: 90,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Positioned.fill(
+                        child: CustomPaint(
+                          painter: _HoldProgressRingPainter(
+                            progress: _holdCtrl.value,
+                            color: widget.signalColor,
+                            trackColor: p.borderStrong.withAlpha(65),
+                          ),
+                        ),
                       ),
-                    ]
-                  : null,
-            ),
-            child: Container(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  center: const Alignment(-0.3, -0.35),
-                  radius: 0.95,
-                  colors: p.isDark
-                      ? const [Color(0xFF282D38), Color(0xFF12151C)]
-                      : const [Color(0xFFFFFFFF), Color(0xFFE7E5DD)],
-                ),
-                border: Border.all(
-                  color: p.isDark
-                      ? Colors.white.withAlpha(24)
-                      : const Color(0xFF0F172A).withAlpha(18),
-                  width: 1,
-                ),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    widget.icon,
-                    size: 22,
-                    color: widget.enabled ? widget.signalColor : p.muted,
+                      child!,
+                    ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    widget.label,
-                    style: p.monoStyle(
-                      size: 9.5,
-                      weight: FontWeight.w700,
-                      color: p.text,
-                      letterSpacing: 1.4,
+                ),
+              );
+            },
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 220),
+              opacity: widget.enabled ? 1.0 : 0.48,
+              child: Container(
+                width: 80,
+                height: 80,
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: p.wellBg,
+                  border: Border.all(
+                    color: ringColor.withAlpha(widget.enabled ? 185 : 90),
+                    width: 1.6,
+                  ),
+                  boxShadow: widget.enabled
+                      ? [
+                          BoxShadow(
+                            color: widget.signalColor.withAlpha(55),
+                            blurRadius: 16,
+                            spreadRadius: 1,
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      center: const Alignment(-0.3, -0.35),
+                      radius: 0.95,
+                      colors: p.isDark
+                          ? const [Color(0xFF282D38), Color(0xFF12151C)]
+                          : const [Color(0xFFFFFFFF), Color(0xFFE7E5DD)],
+                    ),
+                    border: Border.all(
+                      color: p.isDark
+                          ? Colors.white.withAlpha(24)
+                          : const Color(0xFF0F172A).withAlpha(18),
+                      width: 1,
                     ),
                   ),
-                ],
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        widget.icon,
+                        size: 21,
+                        color: widget.enabled ? widget.signalColor : p.muted,
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        widget.label,
+                        style: p.monoStyle(
+                          size: 9.5,
+                          weight: FontWeight.w700,
+                          color: p.text,
+                          letterSpacing: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
         ),
-      ),
+        const SizedBox(height: 4),
+        Text(
+          widget.enabled
+              ? (_pressing ? 'Keep holding...' : 'Hold 1.2s')
+              : 'Locked',
+          style: p.monoStyle(
+            size: 9.2,
+            weight: FontWeight.w600,
+            color: _pressing ? widget.signalColor : p.muted,
+          ),
+        ),
+      ],
     );
   }
+}
+
+class _HoldProgressRingPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  final Color trackColor;
+
+  const _HoldProgressRingPainter({
+    required this.progress,
+    required this.color,
+    required this.trackColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (size.shortestSide / 2) - 2.0;
+
+    if (progress <= 0.001) return;
+
+    final trackPaint = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.2;
+    canvas.drawCircle(center, radius, trackPaint);
+
+    final arcPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.4
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      2 * math.pi * progress.clamp(0.0, 1.0),
+      false,
+      arcPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _HoldProgressRingPainter oldDelegate) =>
+      oldDelegate.progress != progress || oldDelegate.color != color;
 }
 
 /// Live 50Hz AC Oscilloscope Sine Wave Widget

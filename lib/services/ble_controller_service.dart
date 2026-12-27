@@ -150,8 +150,47 @@ class BleControllerService extends ChangeNotifier {
   bool _faultBuzzerAlarm = true;
   bool get faultBuzzerAlarm => _faultBuzzerAlarm;
 
+  static const int _settingsAutoLockTotalSeconds = 120;
+  static const int _staleTelemetryThresholdSeconds = 10;
+
   bool _settingsUnlocked = false;
   bool get settingsUnlocked => _settingsUnlocked;
+
+  int _settingsAutoLockSeconds = _settingsAutoLockTotalSeconds;
+  int get settingsAutoLockSeconds => _settingsAutoLockSeconds;
+
+  bool _hasUnsavedSettingsChanges = false;
+  bool get hasUnsavedSettingsChanges => _hasUnsavedSettingsChanges;
+
+  List<ControllerParam>? _savedAutoSnapshot;
+  List<ControllerParam>? _savedManualSnapshot;
+  List<ControllerParam>? _savedLimitSnapshot;
+  bool? _savedOpenWireSnapshot;
+  bool? _savedBuzzerSnapshot;
+  int _savedAutoRunDetectSnapshot = 3;
+  int _savedManualRunDetectSnapshot = 3;
+
+  DateTime? _lastTelemetryAt;
+  DateTime? _connectedAt;
+  bool _isTelemetryStale = false;
+  bool get isTelemetryStale => _telemetry.connected && _isTelemetryStale;
+
+  int get telemetryAgeSeconds {
+    final ref = _lastTelemetryAt ?? _connectedAt;
+    if (!_telemetry.connected || ref == null) return 0;
+    return DateTime.now().difference(ref).inSeconds;
+  }
+
+  DateTime? _lastFaultAt;
+  DateTime? get lastFaultAt => _lastFaultAt;
+  String? get lastFaultTimeString {
+    final dt = _lastFaultAt;
+    if (dt == null) return null;
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    final s = dt.second.toString().padLeft(2, '0');
+    return '$h:$m:$s';
+  }
 
   String? _sessionVerifiedPin;
   String? get sessionVerifiedPin => _sessionVerifiedPin;
@@ -188,6 +227,8 @@ class BleControllerService extends ChangeNotifier {
   StreamSubscription<BluetoothConnectionState>? _connSub;
   StreamSubscription<List<int>>? _rxSub;
   Timer? _rssiTimer;
+  Timer? _watchdogTimer;
+  Timer? _settingsAutoLockTimer;
   Timer? _reconnectTimer;
 
   bool _disposed = false;
@@ -1029,6 +1070,10 @@ class BleControllerService extends ChangeNotifier {
 
   void _startRssiPolling() {
     _rssiTimer?.cancel();
+    _connectedAt = DateTime.now();
+    _lastTelemetryAt = null;
+    _isTelemetryStale = false;
+    _startTelemetryWatchdog();
     _rssiTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
       if (_device == null || !_telemetry.connected || _disposed) return;
       try {
@@ -1037,6 +1082,36 @@ class BleControllerService extends ChangeNotifier {
         _safeNotify();
       } catch (_) {}
     });
+  }
+
+  void _startTelemetryWatchdog() {
+    _watchdogTimer?.cancel();
+    _watchdogTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_disposed || !_telemetry.connected) {
+        _stopTelemetryWatchdog();
+        return;
+      }
+      final ref = _lastTelemetryAt ?? _connectedAt;
+      if (ref == null) return;
+      final age = DateTime.now().difference(ref).inSeconds;
+      final staleNow = age >= _staleTelemetryThresholdSeconds;
+      if (staleNow != _isTelemetryStale) {
+        _isTelemetryStale = staleNow;
+        if (staleNow) {
+          ZynvoHaptics.error();
+          _logEvent('Telemetry Stale', 'No live data for ${age}s');
+        }
+        _safeNotify();
+      }
+    });
+  }
+
+  void _stopTelemetryWatchdog() {
+    _watchdogTimer?.cancel();
+    _watchdogTimer = null;
+    _lastTelemetryAt = null;
+    _connectedAt = null;
+    _isTelemetryStale = false;
   }
 
   void _failPendingCompleters() {
@@ -1057,6 +1132,7 @@ class BleControllerService extends ChangeNotifier {
 
   void _handleUnexpectedDisconnect() {
     _rssiTimer?.cancel();
+    _stopTelemetryWatchdog();
     _rxSub?.cancel();
     _rxSub = null;
     _txChar = null;
@@ -1093,6 +1169,7 @@ class BleControllerService extends ChangeNotifier {
     }
 
     _rssiTimer?.cancel();
+    _stopTelemetryWatchdog();
     await _connSub?.cancel();
     _connSub = null;
     await _rxSub?.cancel();
@@ -1241,6 +1318,8 @@ class BleControllerService extends ChangeNotifier {
       if (result.status == PinAuthStatus.ok) {
         _settingsUnlocked = true;
         _sessionVerifiedPin = pin;
+        _captureSettingsSnapshot();
+        _startSettingsAutoLock();
         _safeNotify();
         await sendCommand('SET:GET');
       }
@@ -1250,10 +1329,80 @@ class BleControllerService extends ChangeNotifier {
     }
   }
 
+  void _startSettingsAutoLock() {
+    _settingsAutoLockTimer?.cancel();
+    _settingsAutoLockSeconds = _settingsAutoLockTotalSeconds;
+    _settingsAutoLockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_disposed || !_settingsUnlocked) {
+        _stopSettingsAutoLock();
+        return;
+      }
+      if (_settingsAutoLockSeconds <= 1) {
+        _stopSettingsAutoLock();
+        discardSettingsChanges(notify: false);
+        lockSettings(silent: true);
+        _emitToast('Settings auto-locked (idle)');
+        return;
+      }
+      _settingsAutoLockSeconds--;
+      _safeNotify();
+    });
+  }
+
+  void _stopSettingsAutoLock() {
+    _settingsAutoLockTimer?.cancel();
+    _settingsAutoLockTimer = null;
+    _settingsAutoLockSeconds = _settingsAutoLockTotalSeconds;
+  }
+
+  void touchSettingsActivity() {
+    if (!_settingsUnlocked) return;
+    _settingsAutoLockSeconds = _settingsAutoLockTotalSeconds;
+  }
+
+  void _captureSettingsSnapshot() {
+    _savedAutoSnapshot = List<ControllerParam>.from(_autoTimers);
+    _savedManualSnapshot = List<ControllerParam>.from(_manualTimers);
+    _savedLimitSnapshot = List<ControllerParam>.from(_limitParams);
+    _savedOpenWireSnapshot = _openWireProtection;
+    _savedBuzzerSnapshot = _faultBuzzerAlarm;
+    _savedAutoRunDetectSnapshot = _autoRunDetectDelay;
+    _savedManualRunDetectSnapshot = _manualRunDetectDelay;
+    _hasUnsavedSettingsChanges = false;
+  }
+
+  void discardSettingsChanges({bool notify = true}) {
+    if (_savedAutoSnapshot != null) {
+      _autoTimers = List<ControllerParam>.from(_savedAutoSnapshot!);
+    }
+    if (_savedManualSnapshot != null) {
+      _manualTimers = List<ControllerParam>.from(_savedManualSnapshot!);
+    }
+    if (_savedLimitSnapshot != null) {
+      _limitParams = List<ControllerParam>.from(_savedLimitSnapshot!);
+      _telemetry =
+          _telemetry.copyWith(serviceIntervalHours: _limitParams[5].value);
+    }
+    if (_savedOpenWireSnapshot != null) {
+      _openWireProtection = _savedOpenWireSnapshot!;
+    }
+    if (_savedBuzzerSnapshot != null) {
+      _faultBuzzerAlarm = _savedBuzzerSnapshot!;
+    }
+    _autoRunDetectDelay = _savedAutoRunDetectSnapshot;
+    _manualRunDetectDelay = _savedManualRunDetectSnapshot;
+    _hasUnsavedSettingsChanges = false;
+    if (notify) {
+      _safeNotify();
+    }
+  }
+
   void lockSettings({bool silent = false}) {
+    _stopSettingsAutoLock();
     final wasUnlocked = _settingsUnlocked;
     _settingsUnlocked = false;
     _sessionVerifiedPin = null;
+    _hasUnsavedSettingsChanges = false;
     if (wasUnlocked) {
       if (!silent) _emitToast('Settings locked');
       _safeNotify();
@@ -1268,6 +1417,7 @@ class BleControllerService extends ChangeNotifier {
       return false;
     }
 
+    touchSettingsActivity();
     _isUpdatingPin = true;
     _pinChangeCompleter = Completer<bool>();
     _safeNotify();
@@ -1299,6 +1449,7 @@ class BleControllerService extends ChangeNotifier {
     if (_isUpdatingPin) return false;
     if (!_settingsUnlocked || _sessionVerifiedPin == null) return false;
 
+    touchSettingsActivity();
     _isUpdatingPin = true;
     _pinChangeCompleter = Completer<bool>();
     _safeNotify();
@@ -1328,41 +1479,93 @@ class BleControllerService extends ChangeNotifier {
 
   // ===================== SETTINGS EDIT & CONTROLLER SYNC =================
 
+  static String? validateLimitParams(List<ControllerParam> limits) {
+    int? findVal(String id) {
+      for (final p in limits) {
+        if (p.id == id) return p.value;
+      }
+      return null;
+    }
+
+    final mainsUv = findVal('mains_uv');
+    final mainsOv = findVal('mains_ov');
+    if (mainsUv != null && mainsOv != null && mainsUv >= mainsOv) {
+      return 'Mains UV (${mainsUv}V) must be below OV (${mainsOv}V)';
+    }
+
+    final dgUv = findVal('dg_uv');
+    final dgOv = findVal('dg_ov');
+    if (dgUv != null && dgOv != null && dgUv >= dgOv) {
+      return 'DG UV (${dgUv}V) must be below OV (${dgOv}V)';
+    }
+
+    return null;
+  }
+
+  String? get settingsValidationError => validateLimitParams(_limitParams);
+
+  bool get hasHighCrankDurationWarning {
+    final autoCrank = _autoTimers
+        .firstWhere(
+          (p) => p.id == 'crank_on',
+          orElse: () => _autoTimers.first,
+        )
+        .value;
+    final manCrank = _manualTimers
+        .firstWhere(
+          (p) => p.id == 'man_crank_on',
+          orElse: () => _manualTimers.first,
+        )
+        .value;
+    return autoCrank > 15 || manCrank > 15;
+  }
+
   void updateAutoParam(String id, int value) {
+    touchSettingsActivity();
     _autoTimers = _autoTimers
         .map((p) => p.id == id ? p.copyWith(value: value.clamp(p.min, p.max)) : p)
         .toList();
+    _hasUnsavedSettingsChanges = true;
     _safeNotify();
   }
 
   void updateManualParam(String id, int value) {
+    touchSettingsActivity();
     _manualTimers = _manualTimers
         .map((p) => p.id == id ? p.copyWith(value: value.clamp(p.min, p.max)) : p)
         .toList();
+    _hasUnsavedSettingsChanges = true;
     _safeNotify();
   }
 
   void updateLimitParam(String id, int value) {
+    touchSettingsActivity();
     _limitParams = _limitParams
         .map((p) => p.id == id ? p.copyWith(value: value.clamp(p.min, p.max)) : p)
         .toList();
     if (id == 'service_int') {
       _telemetry = _telemetry.copyWith(serviceIntervalHours: value);
     }
+    _hasUnsavedSettingsChanges = true;
     _safeNotify();
   }
 
   void setOpenWireProtection(bool enabled) {
+    touchSettingsActivity();
     _openWireProtection = enabled;
+    _hasUnsavedSettingsChanges = true;
     _safeNotify();
   }
 
   void setFaultBuzzerAlarm(bool enabled) {
+    touchSettingsActivity();
     _faultBuzzerAlarm = enabled;
+    _hasUnsavedSettingsChanges = true;
     _safeNotify();
   }
 
   void restoreDefaultSettings() {
+    touchSettingsActivity();
     _autoTimers = ZynvoDefaults.autoTimers();
     _manualTimers = ZynvoDefaults.manualTimers();
     _limitParams = ZynvoDefaults.limitParams();
@@ -1370,6 +1573,7 @@ class BleControllerService extends ChangeNotifier {
     _manualRunDetectDelay = 3;
     _openWireProtection = true;
     _faultBuzzerAlarm = true;
+    _hasUnsavedSettingsChanges = true;
     _emitToast('Defaults restored (tap Save to apply)');
     _safeNotify();
   }
@@ -1437,6 +1641,14 @@ class BleControllerService extends ChangeNotifier {
       return false;
     }
 
+    final validationError = settingsValidationError;
+    if (validationError != null) {
+      ZynvoHaptics.error();
+      _emitToast(validationError);
+      return false;
+    }
+
+    touchSettingsActivity();
     _isSavingSettings = true;
     _safeNotify();
 
@@ -1474,6 +1686,7 @@ class BleControllerService extends ChangeNotifier {
         return false;
       }
 
+      _captureSettingsSnapshot();
       _logEvent('Settings Saved', 'Synced to controller NVS');
       _emitToast('Settings saved to controller');
       return true;
@@ -1754,12 +1967,19 @@ class BleControllerService extends ChangeNotifier {
     final next = parseTelemetryJsonLine(raw, _telemetry);
     if (next == null) return;
 
+    _lastTelemetryAt = DateTime.now();
+    _isTelemetryStale = false;
+
     if (next.faultCode != 0 && next.faultCode != _lastFaultCode) {
+      _lastFaultAt = DateTime.now();
+      ZynvoHaptics.error();
       _logEvent(
         next.faultName ?? 'Fault #${next.faultCode}',
         'Mains ${next.mainsVoltage}V · DG ${next.dgVoltage}V',
         isFault: true,
       );
+    } else if (next.faultCode == 0) {
+      _lastFaultAt = null;
     }
     _lastFaultCode = next.faultCode;
     _telemetry = next;
@@ -1826,6 +2046,7 @@ class BleControllerService extends ChangeNotifier {
         }
       }
     }
+    _captureSettingsSnapshot();
     _safeNotify();
   }
 
@@ -1984,6 +2205,8 @@ class BleControllerService extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _cancelReconnect();
+    _stopTelemetryWatchdog();
+    _stopSettingsAutoLock();
     _rssiTimer?.cancel();
     _scanSub?.cancel();
     _connSub?.cancel();

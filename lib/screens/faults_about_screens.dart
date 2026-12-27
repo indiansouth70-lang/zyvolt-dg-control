@@ -3,6 +3,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/controller_models.dart';
+import '../services/app_lock_service.dart';
 import '../services/ble_controller_service.dart';
 import '../theme/zynvo_theme.dart';
 import '../utils/haptics.dart';
@@ -317,17 +318,19 @@ class _FaultsScreenState extends State<FaultsScreen> {
 
 class AboutScreen extends StatefulWidget {
   final BleControllerService ble;
+  final AppLockService? appLock;
 
-  const AboutScreen({super.key, required this.ble});
+  const AboutScreen({super.key, required this.ble, this.appLock});
 
   @override
   State<AboutScreen> createState() => _AboutScreenState();
 }
 
 class _AboutScreenState extends State<AboutScreen> {
-  String _appVersion = '2.0.3';
+  String _appVersion = '2.1.0';
   bool _checkingOta = false;
   bool _downloading = false;
+  bool _togglingLock = false;
   double _downloadProgress = 0.0;
   OtaUpdateInfo? _otaInfo;
   String? _otaStatusText;
@@ -587,6 +590,100 @@ class _AboutScreenState extends State<AboutScreen> {
             ],
           ),
         ),
+
+        if (widget.appLock != null) ...[
+          const SizedBox(height: 12),
+          AnimatedBuilder(
+            animation: widget.appLock!,
+            builder: (context, _) {
+              final lock = widget.appLock!;
+              return ObsidianChassisCard(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: (lock.enabled ? p.ok : p.accent).withAlpha(24),
+                        border: Border.all(
+                          color: (lock.enabled ? p.ok : p.accent).withAlpha(90),
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.fingerprint_rounded,
+                        size: 20,
+                        color: lock.enabled ? p.ok : p.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'App Lock',
+                            style: p.displayStyle(
+                              size: 14.5,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            'Fingerprint, face or phone PIN',
+                            style: p.bodyStyle(size: 11.5, color: p.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: _togglingLock
+                          ? null
+                          : () async {
+                              ZynvoHaptics.select();
+                              setState(() => _togglingLock = true);
+                              final ok = await lock.setEnabled(!lock.enabled);
+                              if (!ok) ZynvoHaptics.error();
+                              if (mounted) {
+                                setState(() => _togglingLock = false);
+                              }
+                            },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        width: 44,
+                        height: 25,
+                        padding: const EdgeInsets.all(2.5),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          color: lock.enabled
+                              ? p.ok
+                              : p.isDark
+                                  ? Colors.white.withAlpha(30)
+                                  : const Color(0xFF121316).withAlpha(36),
+                        ),
+                        child: AnimatedAlign(
+                          duration: const Duration(milliseconds: 200),
+                          alignment: lock.enabled
+                              ? Alignment.centerRight
+                              : Alignment.centerLeft,
+                          child: Container(
+                            width: 20,
+                            height: 20,
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
 
         const SizedBox(height: 12),
 

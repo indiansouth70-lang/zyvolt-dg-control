@@ -38,6 +38,12 @@ jobs:
         run: |
           flutter create --platforms=android --org com.zyvolt --project-name zyvolt_dg_control .
           rm -f test/widget_test.dart
+          MAIN_KT=$(find android/app/src/main/kotlin -name "MainActivity.kt" | head -n 1)
+          if [ -n "$MAIN_KT" ]; then
+            sed -i 's/import io.flutter.embedding.android.FlutterActivity/import io.flutter.embedding.android.FlutterFragmentActivity/' "$MAIN_KT"
+            sed -i 's/: FlutterActivity()/: FlutterFragmentActivity()/' "$MAIN_KT"
+            cat "$MAIN_KT"
+          fi
 
       - name: Get Flutter packages
         run: flutter pub get
@@ -128,6 +134,7 @@ jobs:
           perms = (
               '    <uses-permission android:name="android.permission.INTERNET" />\n'
               '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
+              '    <uses-permission android:name="android.permission.USE_BIOMETRIC" />\n'
               '    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />\n'
               '    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" tools:targetApi="s" />\n'
               '    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />\n'

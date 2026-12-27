@@ -74,10 +74,55 @@ class _ControlScreenState extends State<ControlScreen> {
     if (confirmed == true) onConfirm();
   }
 
+  Future<bool> _confirmAction({
+    required String title,
+    required String body,
+    required String confirmLabel,
+    bool destructive = false,
+  }) async {
+    final p = ZynvoPalette.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: p.borderStrong),
+        ),
+        title: Text(title, style: p.displayStyle(size: 16, weight: FontWeight.w600)),
+        content: Text(body, style: p.bodyStyle(size: 13, color: p.textSec)),
+        actions: [
+          TextButton(
+            onPressed: () {
+              ZynvoHaptics.tap();
+              Navigator.of(ctx).pop(false);
+            },
+            child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
+          ),
+          TextButton(
+            onPressed: () {
+              ZynvoHaptics.heavy();
+              Navigator.of(ctx).pop(true);
+            },
+            child: Text(
+              confirmLabel,
+              style: p.bodyStyle(
+                color: destructive ? p.danger : p.accent,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
     final t = widget.ble.telemetry;
+    final isStale = widget.ble.isTelemetryStale;
     final activeSource = _resolveStudioSource(t);
 
     final engineColor = switch (t.engineState) {
@@ -101,15 +146,20 @@ class _ControlScreenState extends State<ControlScreen> {
         t.engineState == EngineState.cranking;
     final isManual = t.mode == ControlMode.manual;
     final canStart = t.connected &&
+        !isStale &&
         isManual &&
         !isRunningOrCranking &&
         t.engineState != EngineState.fault;
+    // Allow STOP attempt even if telemetry stalls while engine was running/cranking/cooldown.
     final canStop = t.connected &&
         isManual &&
         (isRunningOrCranking || t.engineState == EngineState.cooldown);
 
     final isCooldown = t.engineState == EngineState.cooldown;
     final showStopButton = isRunningOrCranking || isCooldown;
+    final isActiveOperation = isRunningOrCranking ||
+        isCooldown ||
+        t.loadSource != LoadSource.none;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 108),
@@ -230,34 +280,90 @@ class _ControlScreenState extends State<ControlScreen> {
           ),
         ),
 
+        // Live Telemetry Watchdog Warning (only when connected & no JSON for 10s+)
+        if (isStale) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: p.warning.withAlpha(22),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: p.warning.withAlpha(110)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.sensors_off_rounded, color: p.warning, size: 18),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Stale Data · Waiting for controller',
+                        style: p.bodyStyle(
+                          size: 12,
+                          weight: FontWeight.w600,
+                          color: p.warning,
+                        ),
+                      ),
+                      Text(
+                        'No live update for ${widget.ble.telemetryAgeSeconds}s · Controls locked',
+                        style: p.monoStyle(size: 10.2, color: p.muted),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+
         // Active Fault Lockout Strip (only shown when faultCode != 0)
         if (t.faultCode != 0) ...[
           const SizedBox(height: 12),
           GestureDetector(
-            onTap: widget.onOpenFaults,
+            onTap: () {
+              ZynvoHaptics.tap();
+              widget.onOpenFaults();
+            },
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 color: p.danger.withAlpha(24),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: p.danger.withAlpha(110)),
+                border: Border.all(color: p.danger.withAlpha(115)),
               ),
               child: Row(
                 children: [
-                  Icon(Icons.warning_amber_rounded, color: p.danger, size: 18),
+                  Icon(Icons.warning_amber_rounded, color: p.danger, size: 19),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text(
-                      t.faultName ?? 'Fault #${t.faultCode}',
-                      style: p.bodyStyle(
-                        size: 12.5,
-                        weight: FontWeight.w600,
-                        color: p.danger,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          t.faultName ?? 'Fault #${t.faultCode}',
+                          style: p.bodyStyle(
+                            size: 12.5,
+                            weight: FontWeight.w700,
+                            color: p.danger,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          'Mains ${t.mainsVoltage}V · DG ${t.dgVoltage}V${widget.ble.lastFaultTimeString != null ? ' · ${widget.ble.lastFaultTimeString}' : ''}',
+                          style: p.monoStyle(size: 10.2, color: p.muted),
+                        ),
+                      ],
                     ),
                   ),
                   GestureDetector(
-                    onTap: () => widget.ble.clearFaults(),
+                    onTap: t.connected
+                        ? () {
+                            ZynvoHaptics.heavy();
+                            widget.ble.clearFaults();
+                          }
+                        : null,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
@@ -314,9 +420,25 @@ class _ControlScreenState extends State<ControlScreen> {
               dotColor: p.info,
             ),
           ],
-          onChanged: (nextMode) {
+          onChanged: (nextMode) async {
+            if (nextMode == t.mode) return;
+            if (isStale) {
+              ZynvoHaptics.error();
+              return;
+            }
+            if (t.connected && isActiveOperation) {
+              final targetLabel =
+                  nextMode == ControlMode.manual ? 'Manual' : 'Auto AMF';
+              final ok = await _confirmAction(
+                title: 'Switch to $targetLabel Mode?',
+                body:
+                    'The system is currently active (${t.loadBannerLabel}). Switching mode may transfer load or change engine behavior.',
+                confirmLabel: 'Switch Mode',
+              );
+              if (!ok) return;
+            }
             setState(() => _manualInspectSource = null);
-            widget.ble.setMode(nextMode);
+            await widget.ble.setMode(nextMode);
           },
         ),
 
@@ -453,41 +575,95 @@ class _ControlScreenState extends State<ControlScreen> {
         // Manual Mode Contactor Controls (Only shown in Manual mode)
         if (isManual) ...[
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _ManualContactorButton(
-                  label: 'Mains Load',
-                  active: t.loadSource == LoadSource.mains,
-                  enabled: t.connected && t.mainsPresent && t.faultCode == 0,
-                  accentColor: p.info,
-                  onTap: () {
-                    ZynvoHaptics.heavy();
-                    widget.ble.toggleMainsContactor(
-                      t.loadSource != LoadSource.mains,
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _ManualContactorButton(
-                  label: 'DG Load',
-                  active: t.loadSource == LoadSource.dg,
-                  enabled: t.connected &&
-                      t.dgPresent &&
-                      t.engineState == EngineState.running &&
-                      t.faultCode == 0,
-                  accentColor: p.ok,
-                  onTap: () {
-                    ZynvoHaptics.heavy();
-                    widget.ble.toggleDgContactor(
-                      t.loadSource != LoadSource.dg,
-                    );
-                  },
-                ),
-              ),
-            ],
+          Builder(
+            builder: (context) {
+              final mainsActive = t.loadSource == LoadSource.mains;
+              final dgActive = t.loadSource == LoadSource.dg;
+
+              final mainsBlockedReason = !t.connected
+                  ? 'Offline'
+                  : isStale
+                      ? 'Stale data'
+                      : t.faultCode != 0
+                          ? 'Fault active'
+                          : dgActive
+                              ? 'DG ON — open first'
+                              : !t.mainsPresent
+                                  ? 'Mains absent'
+                                  : null;
+
+              final dgBlockedReason = !t.connected
+                  ? 'Offline'
+                  : isStale
+                      ? 'Stale data'
+                      : t.faultCode != 0
+                          ? 'Fault active'
+                          : mainsActive
+                              ? 'Mains ON — open first'
+                              : t.engineState != EngineState.running
+                                  ? 'Start DG first'
+                                  : !t.dgPresent
+                                      ? 'DG output low'
+                                      : null;
+
+              return Row(
+                children: [
+                  Expanded(
+                    child: _ManualContactorButton(
+                      label: 'Mains Load',
+                      subtitle: mainsActive
+                          ? 'Active · ${t.mainsVoltage}V'
+                          : (mainsBlockedReason ?? 'Ready · ${t.mainsVoltage}V'),
+                      active: mainsActive,
+                      enabled: mainsBlockedReason == null,
+                      accentColor: p.info,
+                      onTap: () async {
+                        final turnOn = !mainsActive;
+                        final ok = await _confirmAction(
+                          title: turnOn
+                              ? 'Connect Mains Load?'
+                              : 'Disconnect Mains Load?',
+                          body: turnOn
+                              ? 'Close Mains contactor and feed load at ${t.mainsVoltage}V?'
+                              : 'Open Mains contactor and drop load power?',
+                          confirmLabel: turnOn ? 'Connect' : 'Disconnect',
+                          destructive: !turnOn,
+                        );
+                        if (!ok) return;
+                        await widget.ble.toggleMainsContactor(turnOn);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _ManualContactorButton(
+                      label: 'DG Load',
+                      subtitle: dgActive
+                          ? 'Active · ${t.dgVoltage}V'
+                          : (dgBlockedReason ?? 'Ready · ${t.dgVoltage}V'),
+                      active: dgActive,
+                      enabled: dgBlockedReason == null,
+                      accentColor: p.ok,
+                      onTap: () async {
+                        final turnOn = !dgActive;
+                        final ok = await _confirmAction(
+                          title: turnOn
+                              ? 'Connect DG Load?'
+                              : 'Disconnect DG Load?',
+                          body: turnOn
+                              ? 'Close DG contactor and feed load at ${t.dgVoltage}V?'
+                              : 'Open DG contactor and drop load power?',
+                          confirmLabel: turnOn ? 'Connect' : 'Disconnect',
+                          destructive: !turnOn,
+                        );
+                        if (!ok) return;
+                        await widget.ble.toggleDgContactor(turnOn);
+                      },
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ],
@@ -497,6 +673,7 @@ class _ControlScreenState extends State<ControlScreen> {
 
 class _ManualContactorButton extends StatelessWidget {
   final String label;
+  final String subtitle;
   final bool active;
   final bool enabled;
   final Color accentColor;
@@ -504,6 +681,7 @@ class _ManualContactorButton extends StatelessWidget {
 
   const _ManualContactorButton({
     required this.label,
+    required this.subtitle,
     required this.active,
     required this.enabled,
     required this.accentColor,
@@ -517,10 +695,9 @@ class _ManualContactorButton extends StatelessWidget {
       onTap: enabled ? onTap : null,
       child: AnimatedOpacity(
         duration: const Duration(milliseconds: 200),
-        opacity: enabled ? 1.0 : 0.45,
+        opacity: enabled ? 1.0 : 0.48,
         child: Container(
-          height: 46,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             color: active ? accentColor.withAlpha(28) : p.surface,
@@ -530,16 +707,37 @@ class _ManualContactorButton extends StatelessWidget {
             ),
           ),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                label,
-                style: p.bodyStyle(
-                  size: 12.5,
-                  weight: FontWeight.w600,
-                  color: active ? accentColor : p.text,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: p.bodyStyle(
+                        size: 12.5,
+                        weight: FontWeight.w600,
+                        color: active ? accentColor : p.text,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: p.monoStyle(
+                        size: 9.8,
+                        weight: FontWeight.w500,
+                        color: active ? accentColor : p.muted,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
                 width: 8,
                 height: 8,
