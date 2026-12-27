@@ -274,7 +274,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                     const SizedBox(height: 12),
 
                     Text(
-                      'Name is case-sensitive. Enter the controller PIN/password (verified via AUTH). Make sure the controller is powered on and nearby.',
+                      'Name is case-sensitive. Make sure the controller is powered on and nearby.',
                       style: p.bodyStyle(size: 11.5, color: p.muted),
                     ),
 
