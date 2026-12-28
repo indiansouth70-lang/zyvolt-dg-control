@@ -98,31 +98,27 @@ class ObsidianChassisCard extends StatelessWidget {
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(14),
-    this.borderRadius = 24,
+    this.borderRadius = ZynvoRadius.card,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 350),
+      duration: const Duration(milliseconds: 280),
       curve: Curves.easeOutCubic,
       padding: padding,
       decoration: BoxDecoration(
+        color: p.surface,
         borderRadius: BorderRadius.circular(borderRadius),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [p.chassisTop, p.chassisBottom],
-        ),
         border: Border.all(color: p.border, width: 1),
         boxShadow: [
           BoxShadow(
             color: p.isDark
-                ? Colors.black.withAlpha(115)
-                : const Color(0xFF0F172A).withAlpha(18),
-            blurRadius: p.isDark ? 24 : 18,
-            offset: const Offset(0, 10),
+                ? Colors.black.withAlpha(56)
+                : const Color(0xFF0F172A).withAlpha(12),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
           ),
         ],
       ),
@@ -166,10 +162,10 @@ class ObsidianSlidingSegment<T> extends StatelessWidget {
 
     return Container(
       height: 44,
-      padding: const EdgeInsets.all(3),
+      padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: p.wellBg,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(ZynvoRadius.control),
         border: Border.all(color: p.border, width: 1),
       ),
       child: LayoutBuilder(
@@ -178,34 +174,28 @@ class ObsidianSlidingSegment<T> extends StatelessWidget {
           return Stack(
             children: [
               AnimatedAlign(
-                duration: const Duration(milliseconds: 340),
+                duration: const Duration(milliseconds: 280),
                 curve: Curves.easeOutCubic,
                 alignment: Alignment(alignX, 0),
                 child: Container(
                   width: pillWidth,
                   height: double.infinity,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(999),
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: p.isDark
-                          ? const [Color(0xFF272B35), Color(0xFF171A21)]
-                          : const [Color(0xFFFFFFFF), Color(0xFFF3F2EE)],
-                    ),
+                    color: p.isDark ? const Color(0xFF232A32) : const Color(0xFFFFFFFF),
+                    borderRadius: BorderRadius.circular(ZynvoRadius.nested),
                     border: Border.all(
                       color: p.isDark
-                          ? Colors.white.withAlpha(30)
-                          : const Color(0xFF0F172A).withAlpha(20),
+                          ? Colors.white.withAlpha(28)
+                          : const Color(0xFF0F172A).withAlpha(24),
                       width: 1,
                     ),
                     boxShadow: [
                       BoxShadow(
                         color: p.isDark
-                            ? Colors.black.withAlpha(140)
-                            : const Color(0xFF0F172A).withAlpha(26),
-                        blurRadius: 10,
-                        offset: const Offset(0, 3),
+                            ? Colors.black.withAlpha(64)
+                            : const Color(0xFF0F172A).withAlpha(16),
+                        blurRadius: 3,
+                        offset: const Offset(0, 1),
                       ),
                     ],
                   ),
@@ -231,7 +221,7 @@ class ObsidianSlidingSegment<T> extends StatelessWidget {
                                 width: 6,
                                 height: 6,
                                 decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
+                                  borderRadius: BorderRadius.circular(2),
                                   color: active ? opt.dotColor : p.borderStrong,
                                 ),
                               ),
@@ -407,9 +397,11 @@ class _ObsidianIgnitionButtonState extends State<ObsidianIgnitionButton>
                   boxShadow: widget.enabled
                       ? [
                           BoxShadow(
-                            color: widget.signalColor.withAlpha(55),
-                            blurRadius: 16,
-                            spreadRadius: 1,
+                            color: p.isDark
+                                ? Colors.black.withAlpha(72)
+                                : const Color(0xFF0F172A).withAlpha(20),
+                            blurRadius: 4,
+                            offset: const Offset(0, 1),
                           ),
                         ]
                       : null,
@@ -417,17 +409,11 @@ class _ObsidianIgnitionButtonState extends State<ObsidianIgnitionButton>
                 child: Container(
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      center: const Alignment(-0.3, -0.35),
-                      radius: 0.95,
-                      colors: p.isDark
-                          ? const [Color(0xFF282D38), Color(0xFF12151C)]
-                          : const [Color(0xFFFFFFFF), Color(0xFFE7E5DD)],
-                    ),
+                    color: p.isDark ? const Color(0xFF1E242B) : const Color(0xFFF8F8F6),
                     border: Border.all(
                       color: p.isDark
-                          ? Colors.white.withAlpha(24)
-                          : const Color(0xFF0F172A).withAlpha(18),
+                          ? Colors.white.withAlpha(22)
+                          : const Color(0xFF0F172A).withAlpha(20),
                       width: 1,
                     ),
                   ),

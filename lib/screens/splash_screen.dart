@@ -89,7 +89,7 @@ class _SplashScreenState extends State<SplashScreen>
                               height: 82,
                               decoration: BoxDecoration(
                                 color: p.surface,
-                                borderRadius: BorderRadius.circular(22),
+                                borderRadius: BorderRadius.circular(ZynvoRadius.card),
                                 border: Border.all(
                                   color: p.borderStrong,
                                   width: 1.4,
@@ -101,9 +101,9 @@ class _SplashScreenState extends State<SplashScreen>
                                   height: 52,
                                   decoration: BoxDecoration(
                                     color: p.isDark
-                                        ? const Color(0xFF0D1017)
-                                        : const Color(0xFF121316),
-                                    borderRadius: BorderRadius.circular(14),
+                                        ? const Color(0xFF111418)
+                                        : const Color(0xFF171B20),
+                                    borderRadius: BorderRadius.circular(ZynvoRadius.control),
                                     border: Border.all(
                                       color: p.borderStrong,
                                       width: 1,
@@ -140,7 +140,7 @@ class _SplashScreenState extends State<SplashScreen>
                       height: 2,
                       decoration: BoxDecoration(
                         color: p.accent,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
                   ),
@@ -157,10 +157,10 @@ class _SplashScreenState extends State<SplashScreen>
                           Text(
                             'ZYNVO',
                             style: p.displayStyle(
-                              size: 31,
+                              size: 30,
                               weight: FontWeight.w800,
                               color: p.text,
-                              letterSpacing: 6.4,
+                              letterSpacing: 3.0,
                               height: 1.0,
                             ),
                           ),
@@ -173,7 +173,7 @@ class _SplashScreenState extends State<SplashScreen>
                                 size: 11,
                                 weight: FontWeight.w600,
                                 color: p.muted,
-                                letterSpacing: 2.8,
+                                letterSpacing: 1.4,
                               ),
                             ),
                           ),

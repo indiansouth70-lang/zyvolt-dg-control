@@ -267,7 +267,7 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
           child: AlertDialog(
             backgroundColor: p.surface,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(ZynvoRadius.card),
               side: BorderSide(
                 color: info.force ? p.danger : p.borderStrong,
               ),
@@ -356,7 +356,7 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
         builder: (ctx) => AlertDialog(
           backgroundColor: p.surface,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(ZynvoRadius.card),
             side: BorderSide(color: p.borderStrong),
           ),
           title: Text(
@@ -474,7 +474,7 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
                                   color: p.isDark
                                       ? const Color(0xFF10131A)
                                       : const Color(0xFF121316),
-                                  borderRadius: BorderRadius.circular(11),
+                                  borderRadius: BorderRadius.circular(ZynvoRadius.control),
                                   border: Border.all(color: p.borderStrong),
                                 ),
                                 child: Center(
@@ -584,15 +584,15 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
                       ),
                       decoration: BoxDecoration(
                         color: p.isDark
-                            ? const Color(0xFF1F2430)
-                            : const Color(0xFF121316),
-                        borderRadius: BorderRadius.circular(999),
+                            ? const Color(0xFF232A32)
+                            : const Color(0xFF171B20),
+                        borderRadius: BorderRadius.circular(ZynvoRadius.control),
                         border: Border.all(color: Colors.white.withAlpha(28)),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withAlpha(90),
-                            blurRadius: 16,
-                            offset: const Offset(0, 6),
+                            color: Colors.black.withAlpha(56),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
                           ),
                         ],
                       ),
@@ -619,17 +619,17 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 decoration: BoxDecoration(
                   color: p.isDark
-                      ? const Color(0xF012151D)
-                      : const Color(0xF2FFFFFF),
-                  borderRadius: BorderRadius.circular(999),
+                      ? const Color(0xF5191E24)
+                      : const Color(0xF7FFFFFF),
+                  borderRadius: BorderRadius.circular(ZynvoRadius.card),
                   border: Border.all(color: p.borderStrong),
                   boxShadow: [
                     BoxShadow(
                       color: p.isDark
-                          ? Colors.black.withAlpha(155)
-                          : const Color(0xFF0F172A).withAlpha(32),
-                      blurRadius: 24,
-                      offset: const Offset(0, 10),
+                          ? Colors.black.withAlpha(64)
+                          : const Color(0xFF0F172A).withAlpha(16),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
                     ),
                   ],
                 ),
@@ -833,7 +833,7 @@ class _ControllersManagerSheet extends StatelessWidget {
       builder: (ctx) => AlertDialog(
         backgroundColor: p.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(ZynvoRadius.card),
           side: BorderSide(color: p.borderStrong),
         ),
         title: Text(
@@ -903,7 +903,7 @@ class _ControllersManagerSheet extends StatelessWidget {
                 height: 4,
                 decoration: BoxDecoration(
                   color: p.borderStrong,
-                  borderRadius: BorderRadius.circular(999),
+                  borderRadius: BorderRadius.circular(ZynvoRadius.control),
                 ),
               ),
               const SizedBox(height: 14),
@@ -924,7 +924,7 @@ class _ControllersManagerSheet extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       decoration: BoxDecoration(
                         color: p.accent,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(ZynvoRadius.control),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -986,7 +986,7 @@ class _ControllersManagerSheet extends StatelessWidget {
                           ),
                           decoration: BoxDecoration(
                             color: isConnected ? p.ok.withAlpha(22) : p.wellBg,
-                            borderRadius: BorderRadius.circular(18),
+                            borderRadius: BorderRadius.circular(ZynvoRadius.card),
                             border: Border.all(
                               color: isConnected
                                   ? p.ok.withAlpha(110)
@@ -1056,7 +1056,7 @@ class _ControllersManagerSheet extends StatelessWidget {
                                     ),
                                     decoration: BoxDecoration(
                                       color: p.danger.withAlpha(26),
-                                      borderRadius: BorderRadius.circular(999),
+                                      borderRadius: BorderRadius.circular(ZynvoRadius.control),
                                     ),
                                     child: Text(
                                       'Disconnect',
@@ -1161,7 +1161,7 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
     return AlertDialog(
       backgroundColor: p.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(ZynvoRadius.card),
         side: BorderSide(color: p.borderStrong),
       ),
       title: Text(
@@ -1180,11 +1180,11 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
           contentPadding:
               const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(ZynvoRadius.control),
             borderSide: BorderSide(color: p.border),
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(ZynvoRadius.control),
             borderSide: BorderSide(color: p.accent),
           ),
         ),

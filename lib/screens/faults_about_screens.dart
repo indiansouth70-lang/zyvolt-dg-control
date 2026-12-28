@@ -31,7 +31,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: p.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(ZynvoRadius.card),
           side: BorderSide(color: p.borderStrong),
         ),
         title: Text(
@@ -100,7 +100,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
                       color: p.isDark
                           ? Colors.white.withAlpha(15)
                           : const Color(0xFF121316).withAlpha(15),
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(ZynvoRadius.control),
                       border: Border.all(color: p.border),
                     ),
                     child: Row(
@@ -186,7 +186,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
                       height: 44,
                       decoration: BoxDecoration(
                         color: p.danger,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(ZynvoRadius.control),
                       ),
                       child: Center(
                         child: Text(
@@ -441,7 +441,7 @@ class _AboutScreenState extends State<AboutScreen> {
                 height: 56,
                 decoration: BoxDecoration(
                   color: p.isDark ? const Color(0xFF0D1017) : const Color(0xFF121316),
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(ZynvoRadius.card),
                   border: Border.all(color: p.borderStrong),
                 ),
                 child: Center(
@@ -522,7 +522,7 @@ class _AboutScreenState extends State<AboutScreen> {
               if (_downloading) ...[
                 const SizedBox(height: 12),
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
+                  borderRadius: BorderRadius.circular(ZynvoRadius.control),
                   child: LinearProgressIndicator(
                     value: _downloadProgress > 0 ? _downloadProgress : null,
                     backgroundColor: p.wellBg,
@@ -539,7 +539,7 @@ class _AboutScreenState extends State<AboutScreen> {
                     height: 44,
                     decoration: BoxDecoration(
                       color: p.accent,
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(ZynvoRadius.control),
                     ),
                     child: Center(
                       child: Text(
@@ -562,7 +562,7 @@ class _AboutScreenState extends State<AboutScreen> {
                       color: p.isDark
                           ? Colors.white.withAlpha(16)
                           : const Color(0xFF121316).withAlpha(14),
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(ZynvoRadius.control),
                       border: Border.all(color: p.border),
                     ),
                     child: Row(
@@ -656,7 +656,7 @@ class _AboutScreenState extends State<AboutScreen> {
                         height: 25,
                         padding: const EdgeInsets.all(2.5),
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(999),
+                          borderRadius: BorderRadius.circular(ZynvoRadius.control),
                           color: lock.enabled
                               ? p.ok
                               : p.isDark

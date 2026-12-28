@@ -67,7 +67,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: p.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(ZynvoRadius.card),
           side: BorderSide(color: p.borderStrong),
         ),
         title: Text(
@@ -105,7 +105,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: p.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(ZynvoRadius.card),
           side: BorderSide(color: p.borderStrong),
         ),
         title: Text(
@@ -148,7 +148,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: p.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(ZynvoRadius.card),
           side: BorderSide(color: p.borderStrong),
         ),
         title: Text(
@@ -228,7 +228,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         decoration: BoxDecoration(
                           color: p.warning.withAlpha(24),
-                          borderRadius: BorderRadius.circular(999),
+                          borderRadius: BorderRadius.circular(ZynvoRadius.control),
                         ),
                         child: Text(
                           'Unsaved',
@@ -253,7 +253,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           color: widget.ble.settingsAutoLockSeconds <= 20
                               ? p.warning.withAlpha(24)
                               : p.wellBg,
-                          borderRadius: BorderRadius.circular(999),
+                          borderRadius: BorderRadius.circular(ZynvoRadius.control),
                           border: Border.all(
                             color: widget.ble.settingsAutoLockSeconds <= 20
                                 ? p.warning.withAlpha(110)
@@ -294,7 +294,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             color: p.isDark
                                 ? Colors.white.withAlpha(15)
                                 : const Color(0xFF121316).withAlpha(15),
-                            borderRadius: BorderRadius.circular(999),
+                            borderRadius: BorderRadius.circular(ZynvoRadius.control),
                             border: Border.all(color: p.border),
                           ),
                           child: Row(
@@ -377,7 +377,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 margin: const EdgeInsets.symmetric(horizontal: 6),
                 decoration: BoxDecoration(
                   color: p.wellBg,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(ZynvoRadius.card),
                   border: Border.all(
                     color: filled ? p.accent : p.border,
                     width: filled ? 1.4 : 1.0,
@@ -427,7 +427,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               return Material(
                 color: Colors.transparent,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(ZynvoRadius.card),
                   onTap: () {
                     if (k == 'CLR') {
                       ZynvoHaptics.tap();
@@ -453,7 +453,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           : p.isDark
                               ? Colors.white.withAlpha(13)
                               : const Color(0xFF121316).withAlpha(12),
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(ZynvoRadius.card),
                       border: isAction ? null : Border.all(color: p.border),
                     ),
                     child: Center(
@@ -540,7 +540,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       padding: const EdgeInsets.all(3),
                       decoration: BoxDecoration(
                         color: p.wellBg,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(ZynvoRadius.control),
                         border: Border.all(color: p.border),
                       ),
                       child: Row(
@@ -625,11 +625,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             filled: true,
                             fillColor: p.wellBg,
                             enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(999),
+                              borderRadius: BorderRadius.circular(ZynvoRadius.control),
                               borderSide: BorderSide(color: p.border),
                             ),
                             focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(999),
+                              borderRadius: BorderRadius.circular(ZynvoRadius.control),
                               borderSide: BorderSide(color: p.accent),
                             ),
                           ),
@@ -659,7 +659,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 : p.isDark
                                     ? Colors.white.withAlpha(18)
                                     : const Color(0xFF121316).withAlpha(18),
-                            borderRadius: BorderRadius.circular(999),
+                            borderRadius: BorderRadius.circular(ZynvoRadius.control),
                           ),
                           child: Center(
                             child: widget.ble.isUpdatingPin
@@ -712,7 +712,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                             decoration: BoxDecoration(
                               color: p.danger.withAlpha(24),
-                              borderRadius: BorderRadius.circular(999),
+                              borderRadius: BorderRadius.circular(ZynvoRadius.control),
                               border: Border.all(color: p.danger.withAlpha(90)),
                             ),
                             child: Center(
@@ -743,7 +743,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
             decoration: BoxDecoration(
               color: p.danger.withAlpha(22),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(ZynvoRadius.control),
               border: Border.all(color: p.danger.withAlpha(105)),
             ),
             child: Row(
@@ -770,7 +770,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
             decoration: BoxDecoration(
               color: p.warning.withAlpha(22),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(ZynvoRadius.control),
               border: Border.all(color: p.warning.withAlpha(105)),
             ),
             child: Row(
@@ -806,7 +806,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   color: p.isDark
                       ? Colors.white.withAlpha(15)
                       : const Color(0xFF121316).withAlpha(15),
-                  borderRadius: BorderRadius.circular(999),
+                  borderRadius: BorderRadius.circular(ZynvoRadius.control),
                   border: Border.all(color: p.border),
                 ),
                 child: Row(
@@ -840,7 +840,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             builder: (ctx) => AlertDialog(
                               backgroundColor: p.surface,
                               shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(20),
+                                borderRadius: BorderRadius.circular(ZynvoRadius.card),
                                 side: BorderSide(color: p.warning.withAlpha(120)),
                               ),
                               title: Text(
@@ -901,7 +901,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: p.isDark
                           ? const Color(0xFFF5F7FA)
                           : const Color(0xFF121316),
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(ZynvoRadius.control),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -1010,7 +1010,7 @@ class _ToggleRow extends StatelessWidget {
               height: 24,
               padding: const EdgeInsets.all(2),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
+                borderRadius: BorderRadius.circular(ZynvoRadius.control),
                 color: value
                     ? p.ok
                     : p.isDark

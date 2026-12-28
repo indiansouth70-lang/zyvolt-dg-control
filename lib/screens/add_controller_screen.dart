@@ -128,7 +128,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                       height: 40,
                       decoration: BoxDecoration(
                         color: const Color(0xFF121316),
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(ZynvoRadius.control),
                         border: Border.all(color: p.borderStrong),
                       ),
                       child: Center(
@@ -201,11 +201,11 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                           vertical: 14,
                         ),
                         enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(ZynvoRadius.control),
                           borderSide: BorderSide(color: p.border),
                         ),
                         focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(ZynvoRadius.control),
                           borderSide: BorderSide(color: p.accent, width: 1.4),
                         ),
                       ),
@@ -261,11 +261,11 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                           vertical: 14,
                         ),
                         enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(ZynvoRadius.control),
                           borderSide: BorderSide(color: p.border),
                         ),
                         focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(ZynvoRadius.control),
                           borderSide: BorderSide(color: p.accent, width: 1.4),
                         ),
                       ),
@@ -288,7 +288,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                         ),
                         decoration: BoxDecoration(
                           color: p.danger.withAlpha(22),
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(ZynvoRadius.control),
                           border: Border.all(color: p.danger.withAlpha(90)),
                         ),
                         child: Row(
@@ -359,7 +359,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                           height: 50,
                           decoration: BoxDecoration(
                             color: p.accent,
-                            borderRadius: BorderRadius.circular(999),
+                            borderRadius: BorderRadius.circular(ZynvoRadius.control),
                           ),
                           child: Center(
                             child: _submitting

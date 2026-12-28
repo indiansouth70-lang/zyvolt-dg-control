@@ -48,7 +48,7 @@ class _ControlScreenState extends State<ControlScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: p.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(ZynvoRadius.card),
           side: BorderSide(color: p.borderStrong),
         ),
         title: Text(title, style: p.displayStyle(size: 16, weight: FontWeight.w600)),
@@ -86,7 +86,7 @@ class _ControlScreenState extends State<ControlScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: p.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(ZynvoRadius.card),
           side: BorderSide(color: p.borderStrong),
         ),
         title: Text(title, style: p.displayStyle(size: 16, weight: FontWeight.w600)),
@@ -182,7 +182,7 @@ class _ControlScreenState extends State<ControlScreen> {
                           width: 7,
                           height: 7,
                           decoration: BoxDecoration(
-                            shape: BoxShape.circle,
+                            borderRadius: BorderRadius.circular(2),
                             color: engineColor,
                           ),
                         ),
@@ -287,7 +287,7 @@ class _ControlScreenState extends State<ControlScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: p.warning.withAlpha(22),
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(ZynvoRadius.card),
               border: Border.all(color: p.warning.withAlpha(110)),
             ),
             child: Row(
@@ -299,7 +299,7 @@ class _ControlScreenState extends State<ControlScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Stale Data · Waiting for controller',
+                        'Controller Not Responding',
                         style: p.bodyStyle(
                           size: 12,
                           weight: FontWeight.w600,
@@ -307,7 +307,7 @@ class _ControlScreenState extends State<ControlScreen> {
                         ),
                       ),
                       Text(
-                        'No live update for ${widget.ble.telemetryAgeSeconds}s · Controls locked',
+                        'No update for ${widget.ble.telemetryAgeSeconds}s — controls locked',
                         style: p.monoStyle(size: 10.2, color: p.muted),
                       ),
                     ],
@@ -330,7 +330,7 @@ class _ControlScreenState extends State<ControlScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 color: p.danger.withAlpha(24),
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(ZynvoRadius.card),
                 border: Border.all(color: p.danger.withAlpha(115)),
               ),
               child: Row(
@@ -351,7 +351,7 @@ class _ControlScreenState extends State<ControlScreen> {
                         ),
                         const SizedBox(height: 1),
                         Text(
-                          'Mains ${t.mainsVoltage}V · DG ${t.dgVoltage}V${widget.ble.lastFaultTimeString != null ? ' · ${widget.ble.lastFaultTimeString}' : ''}',
+                          'Mains ${t.mainsVoltage}V, DG ${t.dgVoltage}V${widget.ble.lastFaultTimeString != null ? ' (${widget.ble.lastFaultTimeString})' : ''}',
                           style: p.monoStyle(size: 10.2, color: p.muted),
                         ),
                       ],
@@ -368,7 +368,7 @@ class _ControlScreenState extends State<ControlScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
                         color: p.danger,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(ZynvoRadius.nested),
                       ),
                       child: Text(
                         'Reset',
@@ -499,7 +499,7 @@ class _ControlScreenState extends State<ControlScreen> {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            'Reset log',
+                            'Reset',
                             style: p.bodyStyle(
                               size: 11,
                               weight: FontWeight.w600,
@@ -568,7 +568,7 @@ class _ControlScreenState extends State<ControlScreen> {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            'Reset srv',
+                            'Reset',
                             style: p.bodyStyle(
                               size: 11,
                               weight: FontWeight.w600,
@@ -625,8 +625,8 @@ class _ControlScreenState extends State<ControlScreen> {
                     child: _ManualContactorButton(
                       label: 'Mains Load',
                       subtitle: mainsActive
-                          ? 'Active · ${t.mainsVoltage}V'
-                          : (mainsBlockedReason ?? 'Ready · ${t.mainsVoltage}V'),
+                          ? 'ON — ${t.mainsVoltage}V'
+                          : (mainsBlockedReason ?? 'Ready (${t.mainsVoltage}V)'),
                       active: mainsActive,
                       enabled: mainsBlockedReason == null,
                       accentColor: p.info,
@@ -652,8 +652,8 @@ class _ControlScreenState extends State<ControlScreen> {
                     child: _ManualContactorButton(
                       label: 'DG Load',
                       subtitle: dgActive
-                          ? 'Active · ${t.dgVoltage}V'
-                          : (dgBlockedReason ?? 'Ready · ${t.dgVoltage}V'),
+                          ? 'ON — ${t.dgVoltage}V'
+                          : (dgBlockedReason ?? 'Ready (${t.dgVoltage}V)'),
                       active: dgActive,
                       enabled: dgBlockedReason == null,
                       accentColor: p.ok,
@@ -712,8 +712,8 @@ class _ManualContactorButton extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            color: active ? accentColor.withAlpha(28) : p.surface,
+            borderRadius: BorderRadius.circular(ZynvoRadius.control),
+            color: p.surface,
             border: Border.all(
               color: active ? accentColor : p.border,
               width: active ? 1.4 : 1.0,
@@ -755,7 +755,7 @@ class _ManualContactorButton extends StatelessWidget {
                 width: 8,
                 height: 8,
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
+                  borderRadius: BorderRadius.circular(2),
                   color: active ? accentColor : p.borderStrong,
                 ),
               ),

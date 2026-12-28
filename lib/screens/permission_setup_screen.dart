@@ -107,7 +107,7 @@ class _PermissionSetupScreenState extends State<PermissionSetupScreen>
                     height: 40,
                     decoration: BoxDecoration(
                       color: const Color(0xFF121316),
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(ZynvoRadius.control),
                       border: Border.all(color: p.borderStrong),
                     ),
                     child: Center(
@@ -190,7 +190,7 @@ class _PermissionSetupScreenState extends State<PermissionSetupScreen>
                     height: 50,
                     decoration: BoxDecoration(
                       color: p.accent,
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(ZynvoRadius.control),
                     ),
                     child: Center(
                       child: Text(
@@ -219,7 +219,7 @@ class _PermissionSetupScreenState extends State<PermissionSetupScreen>
                       height: 46,
                       decoration: BoxDecoration(
                         color: p.surface,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(ZynvoRadius.control),
                         border: Border.all(color: p.borderStrong),
                       ),
                       child: Center(
@@ -244,7 +244,7 @@ class _PermissionSetupScreenState extends State<PermissionSetupScreen>
                     height: 50,
                     decoration: BoxDecoration(
                       color: p.ok,
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(ZynvoRadius.control),
                     ),
                     child: Center(
                       child: Text(
@@ -324,7 +324,7 @@ class _PermissionStatusRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
               color: statusColor.withAlpha(24),
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(ZynvoRadius.control),
             ),
             child: Text(
               granted ? 'Allowed' : 'Required',

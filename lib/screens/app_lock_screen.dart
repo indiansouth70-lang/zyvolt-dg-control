@@ -61,7 +61,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                 height: 72,
                 decoration: BoxDecoration(
                   color: const Color(0xFF121316),
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(ZynvoRadius.card),
                   border: Border.all(color: p.borderStrong),
                 ),
                 child: Center(
@@ -103,7 +103,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                   height: 50,
                   decoration: BoxDecoration(
                     color: p.accent,
-                    borderRadius: BorderRadius.circular(999),
+                    borderRadius: BorderRadius.circular(ZynvoRadius.control),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,

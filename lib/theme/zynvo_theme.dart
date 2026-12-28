@@ -1,6 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+class ZynvoRadius {
+  static const double card = 16.0;
+  static const double control = 12.0;
+  static const double nested = 8.0;
+  static const double badge = 4.0;
+}
+
 class ZynvoPalette {
   final bool isDark;
   final Color bg;
@@ -44,44 +51,44 @@ class ZynvoPalette {
 
   static const ZynvoPalette dark = ZynvoPalette(
     isDark: true,
-    bg: Color(0xFF07090D),
-    surface: Color(0xFF12151C),
-    surfaceAlt: Color(0xFF181C24),
-    chassisTop: Color(0xFF171A22),
-    chassisBottom: Color(0xFF0E1117),
-    wellBg: Color(0xFF0B0D12),
-    border: Color(0x18FFFFFF),
-    borderStrong: Color(0x2EFFFFFF),
-    text: Color(0xFFF5F7FA),
-    textSec: Color(0xFFA5AEBC),
-    muted: Color(0xFF6E7787),
-    accent: Color(0xFFF59E0B),
-    onAccent: Color(0xFF090B10),
-    ok: Color(0xFF22C55E),
-    info: Color(0xFF38BDF8),
-    warning: Color(0xFFF59E0B),
-    danger: Color(0xFFEF4444),
+    bg: Color(0xFF111418),
+    surface: Color(0xFF191E24),
+    surfaceAlt: Color(0xFF212830),
+    chassisTop: Color(0xFF191E24),
+    chassisBottom: Color(0xFF191E24),
+    wellBg: Color(0xFF13171C),
+    border: Color(0x16FFFFFF),
+    borderStrong: Color(0x29FFFFFF),
+    text: Color(0xFFECEFF3),
+    textSec: Color(0xFFA4AEB9),
+    muted: Color(0xFF727C88),
+    accent: Color(0xFFC87E1E),
+    onAccent: Color(0xFF111418),
+    ok: Color(0xFF2B8A5C),
+    info: Color(0xFF3E82B0),
+    warning: Color(0xFFC87E1E),
+    danger: Color(0xFFC44540),
   );
 
   static const ZynvoPalette light = ZynvoPalette(
     isDark: false,
-    bg: Color(0xFFF4F3EF),
+    bg: Color(0xFFF3F3F0),
     surface: Color(0xFFFFFFFF),
-    surfaceAlt: Color(0xFFEBEBE6),
+    surfaceAlt: Color(0xFFE8E9E6),
     chassisTop: Color(0xFFFFFFFF),
-    chassisBottom: Color(0xFFF7F6F2),
-    wellBg: Color(0xFFE9E9E4),
-    border: Color(0x1A121316),
-    borderStrong: Color(0x2E121316),
-    text: Color(0xFF121316),
-    textSec: Color(0xFF4B5260),
-    muted: Color(0xFF7B8393),
-    accent: Color(0xFFD97706),
+    chassisBottom: Color(0xFFFFFFFF),
+    wellBg: Color(0xFFE8E9E6),
+    border: Color(0x1712161A),
+    borderStrong: Color(0x2912161A),
+    text: Color(0xFF171B20),
+    textSec: Color(0xFF4E5661),
+    muted: Color(0xFF737B86),
+    accent: Color(0xFFB86B14),
     onAccent: Color(0xFFFFFFFF),
-    ok: Color(0xFF16A34A),
-    info: Color(0xFF0284C7),
-    warning: Color(0xFFD97706),
-    danger: Color(0xFFDC2626),
+    ok: Color(0xFF1E774B),
+    info: Color(0xFF226B9E),
+    warning: Color(0xFFB86B14),
+    danger: Color(0xFFB83732),
   );
 
   static ZynvoPalette of(BuildContext context) {
@@ -95,7 +102,7 @@ class ZynvoPalette {
     double? letterSpacing,
     double? height,
   }) {
-    return GoogleFonts.sora(
+    return GoogleFonts.inter(
       fontSize: size,
       fontWeight: weight,
       color: color ?? text,
@@ -125,7 +132,7 @@ class ZynvoPalette {
     Color? color,
     double? letterSpacing,
   }) {
-    return GoogleFonts.sora(
+    return GoogleFonts.inter(
       fontSize: size,
       fontWeight: weight,
       color: color ?? text,
@@ -153,7 +160,7 @@ class ZynvoTheme {
         surface: p.surface,
         onSurface: p.text,
       ),
-      textTheme: GoogleFonts.soraTextTheme(base.textTheme).apply(
+      textTheme: GoogleFonts.interTextTheme(base.textTheme).apply(
         bodyColor: p.text,
         displayColor: p.text,
       ),
