@@ -36,13 +36,13 @@ class _FaultsScreenState extends State<FaultsScreen> {
         ),
         title: Text(
           faultsOnly ? 'Clear Fault Log' : 'Clear Event Log',
-          style: p.displayStyle(size: 16, weight: FontWeight.w600),
+          style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
         ),
         content: Text(
           faultsOnly
               ? 'Remove all saved fault records from this phone?'
               : 'Remove all saved event and fault records from this phone?',
-          style: p.bodyStyle(size: 13, color: p.textSec),
+          style: p.bodyStyle(size: ZynvoType.sm, color: p.textSec),
         ),
         actions: [
           TextButton(
@@ -88,7 +88,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
             children: [
               Text(
                 'Diagnostics',
-                style: p.displayStyle(size: 20, weight: FontWeight.w600),
+                style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
               ),
               if (items.isNotEmpty)
                 GestureDetector(
@@ -114,7 +114,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
                         const SizedBox(width: 4),
                         Text(
                           'Clear',
-                          style: p.bodyStyle(size: 11.5, color: p.textSec),
+                          style: p.bodyStyle(size: ZynvoType.xs, color: p.textSec),
                         ),
                       ],
                     ),
@@ -156,7 +156,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
                           Text(
                             t.faultName ?? 'Fault #${t.faultCode}',
                             style: p.displayStyle(
-                              size: 15,
+                              size: ZynvoType.sm,
                               weight: FontWeight.w600,
                               color: p.danger,
                             ),
@@ -164,7 +164,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
                           const SizedBox(height: 2),
                           Text(
                             'Mains ${t.mainsVoltage}V · DG ${t.dgVoltage}V',
-                            style: p.monoStyle(size: 11.5, color: p.muted),
+                            style: p.monoStyle(size: ZynvoType.xs, color: p.muted),
                           ),
                         ],
                       ),
@@ -192,7 +192,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
                         child: Text(
                           'Acknowledge & Clear Fault',
                           style: p.bodyStyle(
-                            size: 13,
+                            size: ZynvoType.sm,
                             weight: FontWeight.w600,
                             color: Colors.white,
                           ),
@@ -226,12 +226,12 @@ class _FaultsScreenState extends State<FaultsScreen> {
                     children: [
                       Text(
                         'System Normal',
-                        style: p.displayStyle(size: 14.5, weight: FontWeight.w600),
+                        style: p.displayStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         'No active trips',
-                        style: p.bodyStyle(size: 11.5, color: p.muted),
+                        style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                       ),
                     ],
                   ),
@@ -259,7 +259,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
             child: Center(
               child: Text(
                 _tab == _LogTab.faults ? 'No faults recorded' : 'No events yet',
-                style: p.bodyStyle(size: 12.5, color: p.muted),
+                style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
               ),
             ),
           )
@@ -291,19 +291,19 @@ class _FaultsScreenState extends State<FaultsScreen> {
                           children: [
                             Text(
                               item.title,
-                              style: p.bodyStyle(size: 13, weight: FontWeight.w600),
+                              style: p.bodyStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               item.detail,
-                              style: p.bodyStyle(size: 11.5, color: p.muted),
+                              style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                             ),
                           ],
                         ),
                       ),
                       Text(
                         item.dateTimeShort,
-                        style: p.monoStyle(size: 10.5, color: p.muted),
+                        style: p.monoStyle(size: ZynvoType.xs, color: p.muted),
                       ),
                     ],
                   ),
@@ -426,7 +426,7 @@ class _AboutScreenState extends State<AboutScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 2),
           child: Text(
             'About',
-            style: p.displayStyle(size: 20, weight: FontWeight.w600),
+            style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
           ),
         ),
         const SizedBox(height: 12),
@@ -460,7 +460,7 @@ class _AboutScreenState extends State<AboutScreen> {
                     Text(
                       'ZYNVO',
                       style: p.displayStyle(
-                        size: 20,
+                        size: ZynvoType.lg,
                         weight: FontWeight.w800,
                         letterSpacing: 3.2,
                       ),
@@ -468,7 +468,7 @@ class _AboutScreenState extends State<AboutScreen> {
                     const SizedBox(height: 3),
                     Text(
                       'DG Control System · v$_appVersion',
-                      style: p.monoStyle(size: 11.5, color: p.muted),
+                      style: p.monoStyle(size: ZynvoType.xs, color: p.muted),
                     ),
                   ],
                 ),
@@ -490,11 +490,11 @@ class _AboutScreenState extends State<AboutScreen> {
                 children: [
                   Text(
                     'App Update',
-                    style: p.displayStyle(size: 14.5, weight: FontWeight.w600),
+                    style: p.displayStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                   ),
                   Text(
                     'v$_appVersion',
-                    style: p.monoStyle(size: 11.5, color: p.muted),
+                    style: p.monoStyle(size: ZynvoType.xs, color: p.muted),
                   ),
                 ],
               ),
@@ -503,7 +503,7 @@ class _AboutScreenState extends State<AboutScreen> {
                 Text(
                   _otaStatusText!,
                   style: p.bodyStyle(
-                    size: 12.5,
+                    size: ZynvoType.xs,
                     color: _otaIsError
                         ? p.danger
                         : (_otaInfo?.updateAvailable ?? false)
@@ -516,7 +516,7 @@ class _AboutScreenState extends State<AboutScreen> {
                 const SizedBox(height: 6),
                 Text(
                   _otaInfo!.notes,
-                  style: p.bodyStyle(size: 12, color: p.textSec),
+                  style: p.bodyStyle(size: ZynvoType.xs, color: p.textSec),
                 ),
               ],
               if (_downloading) ...[
@@ -545,7 +545,7 @@ class _AboutScreenState extends State<AboutScreen> {
                       child: Text(
                         'Download & Install v${_otaInfo!.latestVersion}',
                         style: p.bodyStyle(
-                          size: 13,
+                          size: ZynvoType.sm,
                           weight: FontWeight.w600,
                           color: p.onAccent,
                         ),
@@ -582,7 +582,7 @@ class _AboutScreenState extends State<AboutScreen> {
                         const SizedBox(width: 8),
                         Text(
                           _checkingOta ? 'Checking...' : 'Check for Updates',
-                          style: p.bodyStyle(size: 13, weight: FontWeight.w600),
+                          style: p.bodyStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                         ),
                       ],
                     ),
@@ -626,14 +626,14 @@ class _AboutScreenState extends State<AboutScreen> {
                           Text(
                             'App Lock',
                             style: p.displayStyle(
-                              size: 14.5,
+                              size: ZynvoType.sm,
                               weight: FontWeight.w600,
                             ),
                           ),
                           const SizedBox(height: 1),
                           Text(
                             'Fingerprint, face or phone PIN',
-                            style: p.bodyStyle(size: 11.5, color: p.muted),
+                            style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                           ),
                         ],
                       ),
@@ -756,11 +756,11 @@ class _ContactRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label, style: p.bodyStyle(size: 11, color: p.muted)),
+                  Text(label, style: p.bodyStyle(size: ZynvoType.xs, color: p.muted)),
                   const SizedBox(height: 1),
                   Text(
                     value,
-                    style: p.bodyStyle(size: 13.5, weight: FontWeight.w600),
+                    style: p.bodyStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                   ),
                 ],
               ),

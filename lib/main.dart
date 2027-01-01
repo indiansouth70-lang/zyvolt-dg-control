@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'models/controller_models.dart';
 import 'screens/add_controller_screen.dart';
 import 'screens/app_lock_screen.dart';
 import 'screens/control_screen.dart';
@@ -274,7 +275,7 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
             ),
             title: Text(
               info.force ? 'Update Required' : 'Update Available',
-              style: p.displayStyle(size: 16, weight: FontWeight.w600),
+              style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
             ),
             content: Column(
               mainAxisSize: MainAxisSize.min,
@@ -282,13 +283,13 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
               children: [
                 Text(
                   'ZYNVO v${info.latestVersion} is available (installed v${info.currentVersion}).',
-                  style: p.bodyStyle(size: 13, color: p.textSec),
+                  style: p.bodyStyle(size: ZynvoType.sm, color: p.textSec),
                 ),
                 if (info.notes.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Text(
                     info.notes,
-                    style: p.bodyStyle(size: 12, color: p.muted),
+                    style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                   ),
                 ],
               ],
@@ -361,11 +362,11 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
           ),
           title: Text(
             'Unsaved Settings',
-            style: p.displayStyle(size: 16, weight: FontWeight.w600),
+            style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
           ),
           content: Text(
             'You edited settings without saving to the controller. Discard changes and leave?',
-            style: p.bodyStyle(size: 13, color: p.textSec),
+            style: p.bodyStyle(size: ZynvoType.sm, color: p.textSec),
           ),
           actions: [
             TextButton(
@@ -442,199 +443,197 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
       _ => AboutScreen(ble: _ble, appLock: widget.appLock),
     };
 
+    final Color? ambientTint = t.faultCode != 0
+        ? p.danger
+        : t.engineState == EngineState.cranking
+            ? p.warning
+            : t.loadSource == LoadSource.dg
+                ? p.ok
+                : t.loadSource == LoadSource.mains
+                    ? p.info
+                    : null;
+
     return Scaffold(
       backgroundColor: p.bg,
-      body: SafeArea(
-        bottom: false,
-        child: Stack(
-          children: [
-            Column(
-              children: [
-                // Top Hardware Header
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 16, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: _openControllersManager,
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.chevron_left_rounded,
-                                size: 22,
-                                color: p.muted,
-                              ),
-                              const SizedBox(width: 2),
-                              Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: p.isDark
-                                      ? const Color(0xFF10131A)
-                                      : const Color(0xFF121316),
-                                  borderRadius: BorderRadius.circular(ZynvoRadius.control),
-                                  border: Border.all(color: p.borderStrong),
+      body: ZynvoAmbientBackground(
+        tintColor: ambientTint,
+        child: SafeArea(
+          bottom: false,
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  // Top Hardware Header (8pt grid)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      ZynvoSpace.x1,
+                      ZynvoSpace.x1,
+                      ZynvoSpace.x2,
+                      ZynvoSpace.x1,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _openControllersManager,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.chevron_left_rounded,
+                                  size: 22,
+                                  color: p.muted,
                                 ),
-                                child: Center(
-                                  child: ZynvoLogoMark(
-                                    size: 19,
-                                    primary: const Color(0xFFF8FAFC),
-                                    accent: p.accent,
+                                const SizedBox(width: ZynvoSpace.micro),
+                                Container(
+                                  width: ZynvoSpace.x4,
+                                  height: ZynvoSpace.x4,
+                                  decoration: BoxDecoration(
+                                    color: p.isDark
+                                        ? const Color(0xFF10131A)
+                                        : const Color(0xFF15191E),
+                                    borderRadius: BorderRadius.circular(ZynvoRadius.control),
+                                    border: Border.all(color: p.borderStrong),
+                                  ),
+                                  child: Center(
+                                    child: ZynvoLogoMark(
+                                      size: 18,
+                                      primary: const Color(0xFFF8FAFC),
+                                      accent: p.accent,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      t.deviceName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: p.displayStyle(
-                                        size: 14,
-                                        weight: FontWeight.w600,
+                                const SizedBox(width: ZynvoSpace.x1),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        t.deviceName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: p.displayStyle(
+                                          size: ZynvoType.sm,
+                                          weight: FontWeight.w700,
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(height: 1),
-                                    Row(
-                                      children: [
-                                        Container(
-                                          width: 6,
-                                          height: 6,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: t.connected ? p.ok : p.muted,
+                                      const SizedBox(height: 2),
+                                      Row(
+                                        children: [
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(2),
+                                              color: t.connected ? p.ok : p.muted,
+                                            ),
                                           ),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Text(
-                                          t.connected
-                                              ? 'BLE Linked'
-                                              : _ble.isConnecting
-                                                  ? 'Connecting...'
-                                                  : 'Offline',
-                                          style: p.monoStyle(
-                                            size: 10.5,
-                                            weight: FontWeight.w500,
-                                            color: t.connected ? p.ok : p.muted,
+                                          const SizedBox(width: ZynvoSpace.micro),
+                                          Text(
+                                            t.connected
+                                                ? 'BLE Linked'
+                                                : _ble.isConnecting
+                                                    ? 'Connecting...'
+                                                    : 'Offline',
+                                            style: p.monoStyle(
+                                              size: ZynvoType.xs,
+                                              weight: FontWeight.w500,
+                                              color: t.connected ? p.ok : p.muted,
+                                            ),
                                           ),
-                                        ),
-                                        if (t.connected) ...[
-                                          const SizedBox(width: 8),
-                                          _SignalBars(rssi: t.rssi, color: p.ok),
+                                          if (t.connected) ...[
+                                            const SizedBox(width: ZynvoSpace.x1),
+                                            _SignalBars(rssi: t.rssi, color: p.ok),
+                                          ],
                                         ],
-                                      ],
-                                    ),
-                                  ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      ),
 
-                      // Quick Add Controller Button (Exact Name + Password)
-                      _HeaderIconButton(
-                        icon: Icons.add_rounded,
-                        iconColor: p.accent,
-                        onTap: _openAddControllerPage,
-                      ),
-                      const SizedBox(width: 8),
-                      // BLE Units Button
-                      _HeaderIconButton(
-                        icon: t.connected
-                            ? Icons.bluetooth_connected_rounded
-                            : Icons.bluetooth_rounded,
-                        iconColor: t.connected ? p.info : p.textSec,
-                        onTap: _openControllersManager,
-                      ),
-                      const SizedBox(width: 8),
-                      // Dark/Light Theme Toggle (preserved inside main app)
-                      _HeaderIconButton(
-                        icon: widget.isDark
-                            ? Icons.wb_sunny_outlined
-                            : Icons.nightlight_outlined,
-                        iconColor: p.textSec,
-                        onTap: widget.onToggleTheme,
-                      ),
-                    ],
-                  ),
-                ),
-
-                Expanded(child: body),
-              ],
-            ),
-
-            // Floating Transient Toast Pill
-            if (_visibleToast != null)
-              Positioned(
-                bottom: MediaQuery.of(context).padding.bottom + 86,
-                left: 24,
-                right: 24,
-                child: IgnorePointer(
-                  child: Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: p.isDark
-                            ? const Color(0xFF232A32)
-                            : const Color(0xFF171B20),
-                        borderRadius: BorderRadius.circular(ZynvoRadius.control),
-                        border: Border.all(color: Colors.white.withAlpha(28)),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withAlpha(56),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Text(
-                        _visibleToast!,
-                        style: p.bodyStyle(
-                          size: 12,
-                          weight: FontWeight.w500,
-                          color: Colors.white,
+                        // Quick Add Controller Button (Exact Name + Password)
+                        _HeaderIconButton(
+                          icon: Icons.add_rounded,
+                          iconColor: p.accent,
+                          onTap: _openAddControllerPage,
                         ),
-                      ),
+                        const SizedBox(width: ZynvoSpace.x1),
+                        // BLE Units Button
+                        _HeaderIconButton(
+                          icon: t.connected
+                              ? Icons.bluetooth_connected_rounded
+                              : Icons.bluetooth_rounded,
+                          iconColor: t.connected ? p.info : p.textSec,
+                          onTap: _openControllersManager,
+                        ),
+                        const SizedBox(width: ZynvoSpace.x1),
+                        // Dark/Light Theme Toggle (preserved inside main app)
+                        _HeaderIconButton(
+                          icon: widget.isDark
+                              ? Icons.wb_sunny_outlined
+                              : Icons.nightlight_outlined,
+                          iconColor: p.textSec,
+                          onTap: widget.onToggleTheme,
+                        ),
+                      ],
                     ),
                   ),
-                ),
+
+                  Expanded(child: body),
+                ],
               ),
 
-            // Floating Obsidian 4-Tab Dock
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: MediaQuery.of(context).padding.bottom + 12,
-              child: Container(
-                height: 62,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                decoration: BoxDecoration(
-                  color: p.isDark
-                      ? const Color(0xF5191E24)
-                      : const Color(0xF7FFFFFF),
-                  borderRadius: BorderRadius.circular(ZynvoRadius.card),
-                  border: Border.all(color: p.borderStrong),
-                  boxShadow: [
-                    BoxShadow(
-                      color: p.isDark
-                          ? Colors.black.withAlpha(64)
-                          : const Color(0xFF0F172A).withAlpha(16),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
+              // Floating Layered Glass Toast
+              if (_visibleToast != null)
+                Positioned(
+                  bottom: MediaQuery.of(context).padding.bottom + 88,
+                  left: ZynvoSpace.x3,
+                  right: ZynvoSpace.x3,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: ZynvoGlassSurface(
+                        blurSigma: 14,
+                        borderRadius: ZynvoRadius.control,
+                        tintColor: p.isDark
+                            ? const Color(0xD9232A32)
+                            : const Color(0xE0171B20),
+                        borderColor: Colors.white.withAlpha(32),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: ZynvoSpace.x2,
+                          vertical: ZynvoSpace.x1,
+                        ),
+                        child: Text(
+                          _visibleToast!,
+                          style: p.bodyStyle(
+                            size: ZynvoType.xs,
+                            weight: FontWeight.w500,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
                     ),
-                  ],
+                  ),
                 ),
-                child: Row(
-                  children: [
+
+              // Floating Layered Glass 4-Tab Dock (64px = 8x8pt grid)
+              Positioned(
+                left: ZynvoSpace.x2,
+                right: ZynvoSpace.x2,
+                bottom: MediaQuery.of(context).padding.bottom + ZynvoSpace.x2,
+                child: ZynvoGlassSurface(
+                  blurSigma: 20,
+                  borderRadius: ZynvoRadius.card,
+                  tintColor: p.glassDock,
+                  borderColor: p.borderStrong,
+                  padding: const EdgeInsets.symmetric(horizontal: ZynvoSpace.x1),
+                  child: SizedBox(
+                    height: ZynvoSpace.x6 + ZynvoSpace.x2,
+                    child: Row(
+                      children: [
                     _DockTabItem(
                       icon: Icons.bolt_rounded,
                       label: 'Control',
@@ -660,11 +659,13 @@ class _ZynvoShellState extends State<ZynvoShell> with WidgetsBindingObserver {
                       active: _tabIndex == 3,
                       onTap: () => _selectTab(3),
                     ),
-                  ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -756,7 +757,7 @@ class _DockTabItem extends StatelessWidget {
             Text(
               label,
               style: p.bodyStyle(
-                size: 10.5,
+                size: ZynvoType.xs,
                 weight: active ? FontWeight.w600 : FontWeight.w500,
                 color: active ? p.text : p.muted,
               ),
@@ -838,11 +839,11 @@ class _ControllersManagerSheet extends StatelessWidget {
         ),
         title: Text(
           'Remove Controller',
-          style: p.displayStyle(size: 16, weight: FontWeight.w600),
+          style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
         ),
         content: Text(
           'Remove "${unit.customName}" and its saved password?',
-          style: p.bodyStyle(size: 13, color: p.textSec),
+          style: p.bodyStyle(size: ZynvoType.sm, color: p.textSec),
         ),
         actions: [
           TextButton(
@@ -912,7 +913,7 @@ class _ControllersManagerSheet extends StatelessWidget {
                 children: [
                   Text(
                     'Controllers',
-                    style: p.displayStyle(size: 17, weight: FontWeight.w600),
+                    style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
                   ),
                   GestureDetector(
                     onTap: () {
@@ -934,7 +935,7 @@ class _ControllersManagerSheet extends StatelessWidget {
                           Text(
                             'Add Controller',
                             style: p.bodyStyle(
-                              size: 12,
+                              size: ZynvoType.xs,
                               weight: FontWeight.w600,
                               color: p.onAccent,
                             ),
@@ -951,7 +952,7 @@ class _ControllersManagerSheet extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 28),
                   child: Text(
                     'No controllers added yet',
-                    style: p.bodyStyle(size: 13, color: p.muted),
+                    style: p.bodyStyle(size: ZynvoType.sm, color: p.muted),
                   ),
                 )
               else
@@ -1025,7 +1026,7 @@ class _ControllersManagerSheet extends StatelessWidget {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: p.bodyStyle(
-                                        size: 13.5,
+                                        size: ZynvoType.sm,
                                         weight: FontWeight.w600,
                                       ),
                                     ),
@@ -1035,7 +1036,7 @@ class _ControllersManagerSheet extends StatelessWidget {
                                           ? 'Connected'
                                           : unit.bleName,
                                       style: p.monoStyle(
-                                        size: 10.5,
+                                        size: ZynvoType.xs,
                                         color: isConnected ? p.ok : p.muted,
                                       ),
                                     ),
@@ -1061,7 +1062,7 @@ class _ControllersManagerSheet extends StatelessWidget {
                                     child: Text(
                                       'Disconnect',
                                       style: p.bodyStyle(
-                                        size: 11,
+                                        size: ZynvoType.xs,
                                         weight: FontWeight.w600,
                                         color: p.danger,
                                       ),
@@ -1166,15 +1167,15 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
       ),
       title: Text(
         widget.title,
-        style: p.displayStyle(size: 16, weight: FontWeight.w600),
+        style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
       ),
       content: TextField(
         controller: _ctrl,
         autofocus: true,
-        style: p.bodyStyle(size: 14),
+        style: p.bodyStyle(size: ZynvoType.sm),
         decoration: InputDecoration(
           hintText: 'Controller Name',
-          hintStyle: p.bodyStyle(size: 13, color: p.muted),
+          hintStyle: p.bodyStyle(size: ZynvoType.sm, color: p.muted),
           filled: true,
           fillColor: p.wellBg,
           contentPadding:

@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../theme/zynvo_theme.dart';
 import '../utils/haptics.dart';
@@ -88,7 +89,149 @@ class _ZynvoLogoPainter extends CustomPainter {
       oldDelegate.primary != primary || oldDelegate.accent != accent;
 }
 
-/// Sculpted Monoblock Titanium (Dark) / Porcelain (Light) Chassis Card
+/// Soft Atmospheric Ambient Light Backdrop behind layered glass cards
+class ZynvoAmbientBackground extends StatelessWidget {
+  final Widget child;
+  final Color? tintColor;
+
+  const ZynvoAmbientBackground({
+    super.key,
+    required this.child,
+    this.tintColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ZynvoPalette.of(context);
+    final topColor = tintColor ?? p.ambientTop;
+    final topAlpha = p.isDark ? 92 : 95;
+    final sideAlpha = p.isDark ? 72 : 85;
+    final lowAlpha = p.isDark ? 44 : 52;
+
+    return ColoredBox(
+      color: p.bg,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          IgnorePointer(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 520),
+              curve: Curves.easeOutCubic,
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(0.0, -0.82),
+                  radius: 1.05,
+                  colors: [
+                    topColor.withAlpha(topAlpha),
+                    topColor.withAlpha(0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(1.05, -0.05),
+                  radius: 0.92,
+                  colors: [
+                    p.ambientSide.withAlpha(sideAlpha),
+                    p.ambientSide.withAlpha(0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(-0.95, 0.78),
+                  radius: 0.98,
+                  colors: [
+                    p.ambientTop.withAlpha(lowAlpha),
+                    p.ambientTop.withAlpha(0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+/// Layered Frosted Glass Surface with crisp specular edge
+class ZynvoGlassSurface extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double borderRadius;
+  final double blurSigma;
+  final Color? tintColor;
+  final Color? borderColor;
+  final double borderWidth;
+
+  const ZynvoGlassSurface({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(ZynvoSpace.x2),
+    this.borderRadius = ZynvoRadius.card,
+    this.blurSigma = 16,
+    this.tintColor,
+    this.borderColor,
+    this.borderWidth = 1,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ZynvoPalette.of(context);
+    final radius = BorderRadius.circular(borderRadius);
+    final baseTop = tintColor ?? p.chassisTop;
+    final baseBottom = tintColor ?? p.chassisBottom;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: p.isDark
+                ? Colors.black.withAlpha(88)
+                : const Color(0xFF0F172A).withAlpha(18),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [baseTop, baseBottom],
+              ),
+              border: Border.all(
+                color: borderColor ?? p.borderStrong,
+                width: borderWidth,
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Layered Frosted Glass Card (aligned to ZynvoRadius.card & 8pt grid)
 class ObsidianChassisCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -97,31 +240,16 @@ class ObsidianChassisCard extends StatelessWidget {
   const ObsidianChassisCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(14),
+    this.padding = const EdgeInsets.all(ZynvoSpace.x2),
     this.borderRadius = ZynvoRadius.card,
   });
 
   @override
   Widget build(BuildContext context) {
-    final p = ZynvoPalette.of(context);
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
+    return ZynvoGlassSurface(
       padding: padding,
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(borderRadius),
-        border: Border.all(color: p.border, width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: p.isDark
-                ? Colors.black.withAlpha(56)
-                : const Color(0xFF0F172A).withAlpha(12),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
+      borderRadius: borderRadius,
+      blurSigma: 14,
       child: child,
     );
   }
@@ -139,7 +267,7 @@ class SegmentOption<T> {
   });
 }
 
-/// Recessed Machined Alloy Multi-Way Gliding Switch (2-Way or 3-Way)
+/// Recessed Frosted Glass Multi-Way Gliding Switch (2-Way or 3-Way, 8pt height)
 class ObsidianSlidingSegment<T> extends StatelessWidget {
   final T value;
   final List<SegmentOption<T>> options;
@@ -155,96 +283,108 @@ class ObsidianSlidingSegment<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
-    final activeIdx = options.indexWhere((o) => o.value == value).clamp(0, options.length - 1);
+    final activeIdx =
+        options.indexWhere((o) => o.value == value).clamp(0, options.length - 1);
     final alignX = options.length <= 1
         ? 0.0
         : -1.0 + (2.0 * activeIdx / (options.length - 1));
 
-    return Container(
-      height: 44,
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: p.wellBg,
-        borderRadius: BorderRadius.circular(ZynvoRadius.control),
-        border: Border.all(color: p.border, width: 1),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final pillWidth = constraints.maxWidth / options.length;
-          return Stack(
-            children: [
-              AnimatedAlign(
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOutCubic,
-                alignment: Alignment(alignX, 0),
-                child: Container(
-                  width: pillWidth,
-                  height: double.infinity,
-                  decoration: BoxDecoration(
-                    color: p.isDark ? const Color(0xFF232A32) : const Color(0xFFFFFFFF),
-                    borderRadius: BorderRadius.circular(ZynvoRadius.nested),
-                    border: Border.all(
-                      color: p.isDark
-                          ? Colors.white.withAlpha(28)
-                          : const Color(0xFF0F172A).withAlpha(24),
-                      width: 1,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(ZynvoRadius.control),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Container(
+          height: ZynvoSpace.x6,
+          padding: const EdgeInsets.all(ZynvoSpace.micro),
+          decoration: BoxDecoration(
+            color: p.wellBg,
+            borderRadius: BorderRadius.circular(ZynvoRadius.control),
+            border: Border.all(color: p.borderStrong, width: 1),
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final pillWidth = constraints.maxWidth / options.length;
+              return Stack(
+                children: [
+                  AnimatedAlign(
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment(alignX, 0),
+                    child: Container(
+                      width: pillWidth,
+                      height: double.infinity,
+                      decoration: BoxDecoration(
                         color: p.isDark
-                            ? Colors.black.withAlpha(64)
-                            : const Color(0xFF0F172A).withAlpha(16),
-                        blurRadius: 3,
-                        offset: const Offset(0, 1),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Row(
-                children: options.map((opt) {
-                  final active = opt.value == value;
-                  return Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        ZynvoHaptics.select();
-                        onChanged(opt.value);
-                      },
-                      child: Center(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (opt.dotColor != null) ...[
-                              AnimatedContainer(
-                                duration: const Duration(milliseconds: 220),
-                                width: 6,
-                                height: 6,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(2),
-                                  color: active ? opt.dotColor : p.borderStrong,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                            ],
-                            Text(
-                              opt.label,
-                              style: p.bodyStyle(
-                                size: 12,
-                                weight: active ? FontWeight.w600 : FontWeight.w500,
-                                color: active ? p.text : p.muted,
-                              ),
-                            ),
-                          ],
+                            ? const Color(0xD927303A)
+                            : const Color(0xF5FFFFFF),
+                        borderRadius: BorderRadius.circular(ZynvoRadius.nested),
+                        border: Border.all(
+                          color: p.isDark
+                              ? Colors.white.withAlpha(36)
+                              : const Color(0xFF0F172A).withAlpha(24),
+                          width: 1,
                         ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: p.isDark
+                                ? Colors.black.withAlpha(80)
+                                : const Color(0xFF0F172A).withAlpha(20),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
                       ),
                     ),
-                  );
-                }).toList(),
-              ),
-            ],
-          );
-        },
+                  ),
+                  Row(
+                    children: options.map((opt) {
+                      final active = opt.value == value;
+                      return Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            ZynvoHaptics.select();
+                            onChanged(opt.value);
+                          },
+                          child: Center(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (opt.dotColor != null) ...[
+                                  AnimatedContainer(
+                                    duration: const Duration(milliseconds: 220),
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(2),
+                                      color:
+                                          active ? opt.dotColor : p.borderStrong,
+                                    ),
+                                  ),
+                                  const SizedBox(width: ZynvoSpace.micro),
+                                ],
+                                Text(
+                                  opt.label,
+                                  style: p.bodyStyle(
+                                    size: ZynvoType.xs,
+                                    weight: active
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: active ? p.text : p.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
       ),
     );
   }
@@ -409,11 +549,13 @@ class _ObsidianIgnitionButtonState extends State<ObsidianIgnitionButton>
                 child: Container(
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: p.isDark ? const Color(0xFF1E242B) : const Color(0xFFF8F8F6),
+                    color: p.isDark
+                        ? const Color(0xCC1F262E)
+                        : const Color(0xEBFFFFFF),
                     border: Border.all(
                       color: p.isDark
-                          ? Colors.white.withAlpha(22)
-                          : const Color(0xFF0F172A).withAlpha(20),
+                          ? Colors.white.withAlpha(28)
+                          : const Color(0xFF0F172A).withAlpha(22),
                       width: 1,
                     ),
                   ),
@@ -422,17 +564,17 @@ class _ObsidianIgnitionButtonState extends State<ObsidianIgnitionButton>
                     children: [
                       Icon(
                         widget.icon,
-                        size: 21,
+                        size: 20,
                         color: widget.enabled ? widget.signalColor : p.muted,
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: ZynvoSpace.micro),
                       Text(
                         widget.label,
                         style: p.monoStyle(
-                          size: 9.5,
+                          size: ZynvoType.xs,
                           weight: FontWeight.w700,
                           color: p.text,
-                          letterSpacing: 1.4,
+                          letterSpacing: 0.6,
                         ),
                       ),
                     ],
@@ -442,13 +584,13 @@ class _ObsidianIgnitionButtonState extends State<ObsidianIgnitionButton>
             ),
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: ZynvoSpace.x1),
         Text(
           widget.enabled
-              ? (_pressing ? 'Keep holding...' : 'Hold 1.2s')
+              ? (_pressing ? 'Holding...' : 'Hold 1.2s')
               : 'Locked',
           style: p.monoStyle(
-            size: 9.2,
+            size: ZynvoType.xs,
             weight: FontWeight.w600,
             color: _pressing ? widget.signalColor : p.muted,
           ),

@@ -94,7 +94,8 @@ class _PermissionSetupScreenState extends State<PermissionSetupScreen>
 
     return Scaffold(
       backgroundColor: p.bg,
-      body: SafeArea(
+      body: ZynvoAmbientBackground(
+        child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
           child: Column(
@@ -124,11 +125,11 @@ class _PermissionSetupScreenState extends State<PermissionSetupScreen>
                     children: [
                       Text(
                         'Permissions',
-                        style: p.displayStyle(size: 19, weight: FontWeight.w700),
+                        style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w700),
                       ),
                       Text(
                         'Required to connect your DG controller',
-                        style: p.bodyStyle(size: 12, color: p.muted),
+                        style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                       ),
                     ],
                   ),
@@ -200,7 +201,7 @@ class _PermissionSetupScreenState extends State<PermissionSetupScreen>
                                 : 'Allow Nearby Devices')
                             : 'Check Bluetooth Again',
                         style: p.bodyStyle(
-                          size: 14,
+                          size: ZynvoType.sm,
                           weight: FontWeight.w700,
                           color: p.onAccent,
                         ),
@@ -226,7 +227,7 @@ class _PermissionSetupScreenState extends State<PermissionSetupScreen>
                         child: Text(
                           'Open Settings',
                           style: p.bodyStyle(
-                            size: 13.5,
+                            size: ZynvoType.sm,
                             weight: FontWeight.w600,
                             color: p.textSec,
                           ),
@@ -250,7 +251,7 @@ class _PermissionSetupScreenState extends State<PermissionSetupScreen>
                       child: Text(
                         'Continue',
                         style: p.bodyStyle(
-                          size: 14,
+                          size: ZynvoType.sm,
                           weight: FontWeight.w700,
                           color: Colors.white,
                         ),
@@ -259,6 +260,7 @@ class _PermissionSetupScreenState extends State<PermissionSetupScreen>
                   ),
                 ),
             ],
+          ),
           ),
         ),
       ),
@@ -310,12 +312,12 @@ class _PermissionStatusRow extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: p.bodyStyle(size: 14, weight: FontWeight.w600),
+                  style: p.bodyStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: p.bodyStyle(size: 11.5, color: p.muted),
+                  style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                 ),
               ],
             ),
@@ -329,7 +331,7 @@ class _PermissionStatusRow extends StatelessWidget {
             child: Text(
               granted ? 'Allowed' : 'Required',
               style: p.monoStyle(
-                size: 10.5,
+                size: ZynvoType.xs,
                 weight: FontWeight.w700,
                 color: statusColor,
               ),

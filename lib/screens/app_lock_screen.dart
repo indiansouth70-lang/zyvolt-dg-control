@@ -50,7 +50,8 @@ class _AppLockScreenState extends State<AppLockScreen> {
 
     return Scaffold(
       backgroundColor: p.bg,
-      body: SafeArea(
+      body: ZynvoAmbientBackground(
+        child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -75,19 +76,19 @@ class _AppLockScreenState extends State<AppLockScreen> {
               const SizedBox(height: 22),
               Text(
                 'ZYNVO Locked',
-                style: p.displayStyle(size: 22, weight: FontWeight.w700),
+                style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
               Text(
                 'Verify fingerprint, face, or phone PIN to access generator controls.',
                 textAlign: TextAlign.center,
-                style: p.bodyStyle(size: 13, color: p.muted),
+                style: p.bodyStyle(size: ZynvoType.sm, color: p.muted),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 16),
                 Text(
                   _error!,
-                  style: p.bodyStyle(size: 12.5, color: p.danger),
+                  style: p.bodyStyle(size: ZynvoType.xs, color: p.danger),
                 ),
               ],
               const SizedBox(height: 28),
@@ -127,7 +128,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                       Text(
                         _busy ? 'Verifying...' : 'Unlock App',
                         style: p.bodyStyle(
-                          size: 14,
+                          size: ZynvoType.sm,
                           weight: FontWeight.w700,
                           color: p.onAccent,
                         ),
@@ -137,6 +138,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                 ),
               ),
             ],
+          ),
           ),
         ),
       ),

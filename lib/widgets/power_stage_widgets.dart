@@ -537,13 +537,13 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
                     Text(
                       'Mains',
                       maxLines: 1,
-                      style: p.bodyStyle(size: 10.5, color: p.muted),
+                      style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                     ),
                     Text(
                       '${t.mainsVoltage} V',
                       maxLines: 1,
                       style: p.monoStyle(
-                        size: 12.5,
+                        size: ZynvoType.xs,
                         weight: FontWeight.w700,
                         color: mainsOnLoad || mainsPresent ? p.text : p.textSec,
                       ),
@@ -559,7 +559,7 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: p.monoStyle(
-                        size: 10,
+                        size: ZynvoType.xs,
                         weight: FontWeight.w700,
                         color: loadColor,
                         letterSpacing: 1.0,
@@ -576,13 +576,13 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
                     Text(
                       'DG Gen',
                       maxLines: 1,
-                      style: p.bodyStyle(size: 10.5, color: p.muted),
+                      style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                     ),
                     Text(
                       '${t.dgVoltage} V',
                       maxLines: 1,
                       style: p.monoStyle(
-                        size: 12.5,
+                        size: ZynvoType.xs,
                         weight: FontWeight.w700,
                         color: dgOnLoad || dgPresent ? p.text : p.textSec,
                       ),

@@ -90,7 +90,8 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
 
     return Scaffold(
       backgroundColor: p.bg,
-      body: SafeArea(
+      body: ZynvoAmbientBackground(
+        child: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
           child: Column(
@@ -148,13 +149,13 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                         Text(
                           'Add Controller',
                           style: p.displayStyle(
-                            size: 20,
+                            size: ZynvoType.lg,
                             weight: FontWeight.w700,
                           ),
                         ),
                         Text(
                           'Enter exact BLE name and password',
-                          style: p.bodyStyle(size: 12, color: p.muted),
+                          style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                         ),
                       ],
                     ),
@@ -172,7 +173,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                     Text(
                       'Exact Controller Name',
                       style: p.bodyStyle(
-                        size: 12.5,
+                        size: ZynvoType.xs,
                         weight: FontWeight.w600,
                         color: p.textSec,
                       ),
@@ -185,10 +186,10 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                       autocorrect: false,
                       enableSuggestions: false,
                       textInputAction: TextInputAction.next,
-                      style: p.monoStyle(size: 14, weight: FontWeight.w600),
+                      style: p.monoStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                       decoration: InputDecoration(
                         hintText: 'Exact name on controller',
-                        hintStyle: p.bodyStyle(size: 13, color: p.muted),
+                        hintStyle: p.bodyStyle(size: ZynvoType.sm, color: p.muted),
                         prefixIcon: Icon(
                           Icons.memory_rounded,
                           size: 19,
@@ -216,7 +217,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                     Text(
                       'Exact Controller Password',
                       style: p.bodyStyle(
-                        size: 12.5,
+                        size: ZynvoType.xs,
                         weight: FontWeight.w600,
                         color: p.textSec,
                       ),
@@ -230,10 +231,10 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                       enableSuggestions: false,
                       textInputAction: TextInputAction.done,
                       onSubmitted: (_) => _connect(),
-                      style: p.monoStyle(size: 14, weight: FontWeight.w600),
+                      style: p.monoStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                       decoration: InputDecoration(
                         hintText: 'Enter exact password',
-                        hintStyle: p.bodyStyle(size: 13, color: p.muted),
+                        hintStyle: p.bodyStyle(size: ZynvoType.sm, color: p.muted),
                         prefixIcon: Icon(
                           Icons.lock_outline_rounded,
                           size: 19,
@@ -275,7 +276,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
 
                     Text(
                       'Name is case-sensitive. Make sure the controller is powered on and nearby.',
-                      style: p.bodyStyle(size: 11.5, color: p.muted),
+                      style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                     ),
 
                     if (_errorText != null) ...[
@@ -303,7 +304,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                               child: Text(
                                 _errorText!,
                                 style: p.bodyStyle(
-                                  size: 12,
+                                  size: ZynvoType.xs,
                                   weight: FontWeight.w500,
                                   color: p.danger,
                                 ),
@@ -338,7 +339,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                             child: Text(
                               _statusText!,
                               style: p.bodyStyle(
-                                size: 12,
+                                size: ZynvoType.xs,
                                 weight: FontWeight.w500,
                                 color: _submitting ? p.textSec : p.ok,
                               ),
@@ -378,7 +379,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                                       Text(
                                         'Connecting...',
                                         style: p.bodyStyle(
-                                          size: 14,
+                                          size: ZynvoType.sm,
                                           weight: FontWeight.w700,
                                           color: p.onAccent,
                                         ),
@@ -388,7 +389,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                                 : Text(
                                     'Verify & Connect',
                                     style: p.bodyStyle(
-                                      size: 14,
+                                      size: ZynvoType.sm,
                                       weight: FontWeight.w700,
                                       color: p.onAccent,
                                     ),
@@ -401,6 +402,7 @@ class _AddControllerScreenState extends State<AddControllerScreen> {
                 ),
               ),
             ],
+          ),
           ),
         ),
       ),

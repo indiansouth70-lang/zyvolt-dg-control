@@ -157,7 +157,7 @@ class _SplashScreenState extends State<SplashScreen>
                           Text(
                             'ZYNVO',
                             style: p.displayStyle(
-                              size: 30,
+                              size: ZynvoType.hero,
                               weight: FontWeight.w800,
                               color: p.text,
                               letterSpacing: 3.0,
@@ -170,7 +170,7 @@ class _SplashScreenState extends State<SplashScreen>
                             child: Text(
                               'DG CONTROL SYSTEM',
                               style: p.monoStyle(
-                                size: 11,
+                                size: ZynvoType.xs,
                                 weight: FontWeight.w600,
                                 color: p.muted,
                                 letterSpacing: 1.4,

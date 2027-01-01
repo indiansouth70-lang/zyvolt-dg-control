@@ -72,11 +72,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         title: Text(
           'Reset Controller PIN',
-          style: p.displayStyle(size: 16, weight: FontWeight.w600),
+          style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
         ),
         content: Text(
           'Reset connected controller password back to 9800?',
-          style: p.bodyStyle(size: 13, color: p.textSec),
+          style: p.bodyStyle(size: ZynvoType.sm, color: p.textSec),
         ),
         actions: [
           TextButton(
@@ -110,11 +110,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         title: Text(
           'Restore Defaults',
-          style: p.displayStyle(size: 16, weight: FontWeight.w600),
+          style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
         ),
         content: Text(
           'Reset all timers, limits, and protection toggles to default values? Tap Save afterwards to apply to the controller.',
-          style: p.bodyStyle(size: 13, color: p.textSec),
+          style: p.bodyStyle(size: ZynvoType.sm, color: p.textSec),
         ),
         actions: [
           TextButton(
@@ -153,11 +153,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         title: Text(
           'Unsaved Changes',
-          style: p.displayStyle(size: 16, weight: FontWeight.w600),
+          style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
         ),
         content: Text(
           'You have unsaved settings changes. Discard them and lock?',
-          style: p.bodyStyle(size: 13, color: p.textSec),
+          style: p.bodyStyle(size: ZynvoType.sm, color: p.textSec),
         ),
         actions: [
           TextButton(
@@ -217,7 +217,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   children: [
                     Text(
                       'Settings',
-                      style: p.displayStyle(size: 20, weight: FontWeight.w600),
+                      style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
                     ),
                     if (unlocked && dirty) ...[
                       const SizedBox(width: 8),
@@ -233,7 +233,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: Text(
                           'Unsaved',
                           style: p.monoStyle(
-                            size: 9.5,
+                            size: ZynvoType.xs,
                             weight: FontWeight.w700,
                             color: p.warning,
                           ),
@@ -274,7 +274,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             Text(
                               _formatCountdown(widget.ble.settingsAutoLockSeconds),
                               style: p.monoStyle(
-                                size: 10.5,
+                                size: ZynvoType.xs,
                                 weight: FontWeight.w600,
                                 color: widget.ble.settingsAutoLockSeconds <= 20
                                     ? p.warning
@@ -304,7 +304,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               const SizedBox(width: 5),
                               Text(
                                 'Lock',
-                                style: p.bodyStyle(size: 11.5, color: p.textSec),
+                                style: p.bodyStyle(size: ZynvoType.xs, color: p.textSec),
                               ),
                             ],
                           ),
@@ -359,7 +359,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(width: 12),
               Text(
                 'Controller PIN',
-                style: p.displayStyle(size: 15, weight: FontWeight.w600),
+                style: p.displayStyle(size: ZynvoType.sm, weight: FontWeight.w600),
               ),
             ],
           ),
@@ -405,7 +405,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 12),
             Text(
               _pinError,
-              style: p.bodyStyle(size: 12, color: p.danger),
+              style: p.bodyStyle(size: ZynvoType.xs, color: p.danger),
             ),
           ] else
             const SizedBox(height: 18),
@@ -532,7 +532,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         item.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: p.bodyStyle(size: 13, weight: FontWeight.w500),
+                        style: p.bodyStyle(size: ZynvoType.sm, weight: FontWeight.w500),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -555,7 +555,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             child: Text(
                               '${item.value}${item.unit}',
                               textAlign: TextAlign.center,
-                              style: p.monoStyle(size: 12.5, weight: FontWeight.w700),
+                              style: p.monoStyle(size: ZynvoType.xs, weight: FontWeight.w700),
                             ),
                           ),
                           _StepperIconButton(
@@ -603,7 +603,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Expanded(
                         child: Text(
                           'Controller PIN',
-                          style: p.bodyStyle(size: 13, weight: FontWeight.w500),
+                          style: p.bodyStyle(size: ZynvoType.sm, weight: FontWeight.w500),
                         ),
                       ),
                       SizedBox(
@@ -616,11 +616,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           textAlign: TextAlign.center,
                           maxLength: 4,
                           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                          style: p.monoStyle(size: 12.5, weight: FontWeight.w700),
+                          style: p.monoStyle(size: ZynvoType.xs, weight: FontWeight.w700),
                           decoration: InputDecoration(
                             counterText: '',
                             hintText: '••••',
-                            hintStyle: p.monoStyle(size: 12, color: p.muted),
+                            hintStyle: p.monoStyle(size: ZynvoType.xs, color: p.muted),
                             contentPadding: EdgeInsets.zero,
                             filled: true,
                             fillColor: p.wellBg,
@@ -674,7 +674,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 : Text(
                                     'Set',
                                     style: p.bodyStyle(
-                                      size: 11.5,
+                                      size: ZynvoType.xs,
                                       weight: FontWeight.w600,
                                       color: _newPinCtrl.text.length == 4
                                           ? p.onAccent
@@ -699,7 +699,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Expanded(
                         child: Text(
                           'Reset PIN (9800)',
-                          style: p.bodyStyle(size: 13, weight: FontWeight.w500),
+                          style: p.bodyStyle(size: ZynvoType.sm, weight: FontWeight.w500),
                         ),
                       ),
                       GestureDetector(
@@ -719,7 +719,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               child: Text(
                                 'Reset',
                                 style: p.bodyStyle(
-                                  size: 11.5,
+                                  size: ZynvoType.xs,
                                   weight: FontWeight.w600,
                                   color: p.danger,
                                 ),
@@ -754,7 +754,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Text(
                     widget.ble.settingsValidationError!,
                     style: p.bodyStyle(
-                      size: 12,
+                      size: ZynvoType.xs,
                       weight: FontWeight.w500,
                       color: p.danger,
                     ),
@@ -781,7 +781,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Text(
                     'Crank duration is above 15s — risk of starter overheating.',
                     style: p.bodyStyle(
-                      size: 12,
+                      size: ZynvoType.xs,
                       weight: FontWeight.w500,
                       color: p.warning,
                     ),
@@ -817,7 +817,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Text(
                       'Reset',
                       style: p.bodyStyle(
-                        size: 12.5,
+                        size: ZynvoType.xs,
                         weight: FontWeight.w600,
                         color: p.textSec,
                       ),
@@ -846,13 +846,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               title: Text(
                                 'High Crank Duration',
                                 style: p.displayStyle(
-                                  size: 16,
+                                  size: ZynvoType.lg,
                                   weight: FontWeight.w600,
                                 ),
                               ),
                               content: Text(
                                 'Crank duration exceeds 15 seconds. Extended cranking can overheat the starter motor. Save anyway?',
-                                style: p.bodyStyle(size: 13, color: p.textSec),
+                                style: p.bodyStyle(size: ZynvoType.sm, color: p.textSec),
                               ),
                               actions: [
                                 TextButton(
@@ -929,7 +929,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         Text(
                           'Save to Controller',
                           style: p.bodyStyle(
-                            size: 13,
+                            size: ZynvoType.sm,
                             weight: FontWeight.w600,
                             color: p.isDark
                                 ? const Color(0xFF090B10)
@@ -999,7 +999,7 @@ class _ToggleRow extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: p.bodyStyle(size: 13, weight: FontWeight.w500),
+              style: p.bodyStyle(size: ZynvoType.sm, weight: FontWeight.w500),
             ),
           ),
           GestureDetector(

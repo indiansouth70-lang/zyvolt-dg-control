@@ -51,8 +51,8 @@ class _ControlScreenState extends State<ControlScreen> {
           borderRadius: BorderRadius.circular(ZynvoRadius.card),
           side: BorderSide(color: p.borderStrong),
         ),
-        title: Text(title, style: p.displayStyle(size: 16, weight: FontWeight.w600)),
-        content: Text(body, style: p.bodyStyle(size: 13, color: p.textSec)),
+        title: Text(title, style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600)),
+        content: Text(body, style: p.bodyStyle(size: ZynvoType.sm, color: p.textSec)),
         actions: [
           TextButton(
             onPressed: () {
@@ -89,8 +89,8 @@ class _ControlScreenState extends State<ControlScreen> {
           borderRadius: BorderRadius.circular(ZynvoRadius.card),
           side: BorderSide(color: p.borderStrong),
         ),
-        title: Text(title, style: p.displayStyle(size: 16, weight: FontWeight.w600)),
-        content: Text(body, style: p.bodyStyle(size: 13, color: p.textSec)),
+        title: Text(title, style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600)),
+        content: Text(body, style: p.bodyStyle(size: ZynvoType.sm, color: p.textSec)),
         actions: [
           TextButton(
             onPressed: () {
@@ -162,12 +162,17 @@ class _ControlScreenState extends State<ControlScreen> {
         t.loadSource != LoadSource.none;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 108),
+      padding: const EdgeInsets.fromLTRB(
+        ZynvoSpace.x2,
+        ZynvoSpace.x1,
+        ZynvoSpace.x2,
+        ZynvoSpace.x6 * 2 + ZynvoSpace.x2,
+      ),
       physics: const BouncingScrollPhysics(),
       children: [
-        // Top Telemetry Header: Engine Status + Big Voltage + Live 50Hz AC Wave
+        // Top Telemetry Header: Visual Hierarchy (Hero 40pt Voltage + Crisp Status)
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
+          padding: const EdgeInsets.symmetric(horizontal: ZynvoSpace.micro),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -179,25 +184,26 @@ class _ControlScreenState extends State<ControlScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Container(
-                          width: 7,
-                          height: 7,
+                          width: 8,
+                          height: 8,
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(2),
                             color: engineColor,
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: ZynvoSpace.x1),
                         Text(
-                          t.engineLabel,
-                          style: p.bodyStyle(
-                            size: 12.5,
-                            weight: FontWeight.w500,
+                          t.engineLabel.toUpperCase(),
+                          style: p.monoStyle(
+                            size: ZynvoType.xs,
+                            weight: FontWeight.w700,
                             color: engineColor,
+                            letterSpacing: 0.6,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: ZynvoSpace.micro),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.baseline,
                       textBaseline: TextBaseline.alphabetic,
@@ -205,17 +211,17 @@ class _ControlScreenState extends State<ControlScreen> {
                         Text(
                           '${t.primaryVoltage}',
                           style: p.displayStyle(
-                            size: 38,
-                            weight: FontWeight.w600,
+                            size: ZynvoType.hero,
+                            weight: FontWeight.w700,
                             color: p.text,
-                            height: 1.05,
+                            height: 1.0,
                           ),
                         ),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: ZynvoSpace.micro),
                         Text(
                           'V',
                           style: p.monoStyle(
-                            size: 15,
+                            size: ZynvoType.lg,
                             weight: FontWeight.w600,
                             color: p.muted,
                           ),
@@ -231,8 +237,8 @@ class _ControlScreenState extends State<ControlScreen> {
                   Text(
                     t.loadBannerLabel,
                     style: p.bodyStyle(
-                      size: 12.5,
-                      weight: FontWeight.w600,
+                      size: ZynvoType.sm,
+                      weight: FontWeight.w700,
                       color: t.faultCode != 0
                           ? p.danger
                           : t.loadSource == LoadSource.dg
@@ -242,21 +248,21 @@ class _ControlScreenState extends State<ControlScreen> {
                                   : p.textSec,
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: ZynvoSpace.x1),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       LiveAcWaveWidget(
                         active: t.connected && t.hasLiveAc,
                         color: waveColor,
-                        width: 42,
-                        height: 15,
+                        width: ZynvoSpace.x5,
+                        height: ZynvoSpace.x2,
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: ZynvoSpace.x1),
                       Text(
                         t.acStatusLabel,
                         style: p.monoStyle(
-                          size: 11,
+                          size: ZynvoType.xs,
                           weight: FontWeight.w500,
                           color: p.muted,
                         ),
@@ -264,12 +270,12 @@ class _ControlScreenState extends State<ControlScreen> {
                     ],
                   ),
                   if (t.batteryVoltage != null && t.batteryVoltage! > 0) ...[
-                    const SizedBox(height: 3),
+                    const SizedBox(height: ZynvoSpace.micro),
                     Text(
                       'Batt ${t.batteryVoltage!.toStringAsFixed(1)}V',
                       style: p.monoStyle(
-                        size: 10.5,
-                        weight: FontWeight.w500,
+                        size: ZynvoType.xs,
+                        weight: FontWeight.w600,
                         color: p.textSec,
                       ),
                     ),
@@ -280,20 +286,22 @@ class _ControlScreenState extends State<ControlScreen> {
           ),
         ),
 
-        // Live Telemetry Watchdog Warning (only when connected & no JSON for 10s+)
+        // Live Telemetry Watchdog Warning (Frosted Glass Alert)
         if (isStale) ...[
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: p.warning.withAlpha(22),
-              borderRadius: BorderRadius.circular(ZynvoRadius.card),
-              border: Border.all(color: p.warning.withAlpha(110)),
+          const SizedBox(height: ZynvoSpace.x2),
+          ZynvoGlassSurface(
+            blurSigma: 12,
+            borderRadius: ZynvoRadius.card,
+            tintColor: p.warning.withAlpha(30),
+            borderColor: p.warning.withAlpha(130),
+            padding: const EdgeInsets.symmetric(
+              horizontal: ZynvoSpace.x2,
+              vertical: ZynvoSpace.x1,
             ),
             child: Row(
               children: [
-                Icon(Icons.sensors_off_rounded, color: p.warning, size: 18),
-                const SizedBox(width: 10),
+                Icon(Icons.sensors_off_rounded, color: p.warning, size: 20),
+                const SizedBox(width: ZynvoSpace.x1),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -301,14 +309,14 @@ class _ControlScreenState extends State<ControlScreen> {
                       Text(
                         'Controller Not Responding',
                         style: p.bodyStyle(
-                          size: 12,
-                          weight: FontWeight.w600,
+                          size: ZynvoType.sm,
+                          weight: FontWeight.w700,
                           color: p.warning,
                         ),
                       ),
                       Text(
                         'No update for ${widget.ble.telemetryAgeSeconds}s — controls locked',
-                        style: p.monoStyle(size: 10.2, color: p.muted),
+                        style: p.monoStyle(size: ZynvoType.xs, color: p.textSec),
                       ),
                     ],
                   ),
@@ -318,25 +326,27 @@ class _ControlScreenState extends State<ControlScreen> {
           ),
         ],
 
-        // Active Fault Lockout Strip (only shown when faultCode != 0)
+        // Active Fault Lockout Strip (Frosted Glass Alert)
         if (t.faultCode != 0) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: ZynvoSpace.x2),
           GestureDetector(
             onTap: () {
               ZynvoHaptics.tap();
               widget.onOpenFaults();
             },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: p.danger.withAlpha(24),
-                borderRadius: BorderRadius.circular(ZynvoRadius.card),
-                border: Border.all(color: p.danger.withAlpha(115)),
+            child: ZynvoGlassSurface(
+              blurSigma: 12,
+              borderRadius: ZynvoRadius.card,
+              tintColor: p.danger.withAlpha(34),
+              borderColor: p.danger.withAlpha(135),
+              padding: const EdgeInsets.symmetric(
+                horizontal: ZynvoSpace.x2,
+                vertical: ZynvoSpace.x1,
               ),
               child: Row(
                 children: [
-                  Icon(Icons.warning_amber_rounded, color: p.danger, size: 19),
-                  const SizedBox(width: 10),
+                  Icon(Icons.warning_amber_rounded, color: p.danger, size: 20),
+                  const SizedBox(width: ZynvoSpace.x1),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -344,19 +354,20 @@ class _ControlScreenState extends State<ControlScreen> {
                         Text(
                           t.faultName ?? 'Fault #${t.faultCode}',
                           style: p.bodyStyle(
-                            size: 12.5,
+                            size: ZynvoType.sm,
                             weight: FontWeight.w700,
                             color: p.danger,
                           ),
                         ),
-                        const SizedBox(height: 1),
+                        const SizedBox(height: ZynvoSpace.micro),
                         Text(
                           'Mains ${t.mainsVoltage}V, DG ${t.dgVoltage}V${widget.ble.lastFaultTimeString != null ? ' (${widget.ble.lastFaultTimeString})' : ''}',
-                          style: p.monoStyle(size: 10.2, color: p.muted),
+                          style: p.monoStyle(size: ZynvoType.xs, color: p.textSec),
                         ),
                       ],
                     ),
                   ),
+                  const SizedBox(width: ZynvoSpace.x1),
                   GestureDetector(
                     onTap: t.connected
                         ? () {
@@ -365,7 +376,10 @@ class _ControlScreenState extends State<ControlScreen> {
                           }
                         : null,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: ZynvoSpace.x2,
+                        vertical: ZynvoSpace.x1,
+                      ),
                       decoration: BoxDecoration(
                         color: p.danger,
                         borderRadius: BorderRadius.circular(ZynvoRadius.nested),
@@ -373,8 +387,8 @@ class _ControlScreenState extends State<ControlScreen> {
                       child: Text(
                         'Reset',
                         style: p.bodyStyle(
-                          size: 11,
-                          weight: FontWeight.w600,
+                          size: ZynvoType.xs,
+                          weight: FontWeight.w700,
                           color: Colors.white,
                         ),
                       ),
@@ -386,7 +400,7 @@ class _ControlScreenState extends State<ControlScreen> {
           ),
         ],
 
-        const SizedBox(height: 6),
+        const SizedBox(height: ZynvoSpace.x1),
 
         // Centerpiece 3D Hardware Stage
         HardwareStudioStage(
@@ -455,11 +469,11 @@ class _ControlScreenState extends State<ControlScreen> {
           },
         ),
 
-        const SizedBox(height: 12),
+        const SizedBox(height: ZynvoSpace.x2),
 
-        // Ignition Dial + ESP32 NVS Runtime & Service Deck
+        // Ignition Dial + ESP32 NVS Runtime & Service Deck (Layered Glass)
         ObsidianChassisCard(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          padding: const EdgeInsets.all(ZynvoSpace.x2),
           child: Row(
             children: [
               // Left: ESP32 Runtime
@@ -469,18 +483,18 @@ class _ControlScreenState extends State<ControlScreen> {
                   children: [
                     Text(
                       'Runtime',
-                      style: p.bodyStyle(size: 11, color: p.muted),
+                      style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: ZynvoSpace.micro),
                     Text(
                       t.runtimeFormatted,
                       style: p.monoStyle(
-                        size: 14,
+                        size: ZynvoType.sm,
                         weight: FontWeight.w700,
                         color: p.text,
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: ZynvoSpace.x1),
                     GestureDetector(
                       onTap: t.connected
                           ? () => _confirmReset(
@@ -494,14 +508,14 @@ class _ControlScreenState extends State<ControlScreen> {
                         children: [
                           Icon(
                             Icons.refresh_rounded,
-                            size: 12,
+                            size: 14,
                             color: t.connected ? p.accent : p.muted,
                           ),
-                          const SizedBox(width: 4),
+                          const SizedBox(width: ZynvoSpace.micro),
                           Text(
                             'Reset',
                             style: p.bodyStyle(
-                              size: 11,
+                              size: ZynvoType.xs,
                               weight: FontWeight.w600,
                               color: t.connected ? p.accent : p.muted,
                             ),
@@ -537,18 +551,18 @@ class _ControlScreenState extends State<ControlScreen> {
                   children: [
                     Text(
                       'Service',
-                      style: p.bodyStyle(size: 11, color: p.muted),
+                      style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: ZynvoSpace.micro),
                     Text(
                       '${t.serviceRemainingHours}h left',
                       style: p.monoStyle(
-                        size: 14,
+                        size: ZynvoType.sm,
                         weight: FontWeight.w700,
                         color: t.isServiceDue ? p.warning : p.text,
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: ZynvoSpace.x1),
                     GestureDetector(
                       onTap: t.connected
                           ? () => _confirmReset(
@@ -563,14 +577,14 @@ class _ControlScreenState extends State<ControlScreen> {
                         children: [
                           Icon(
                             Icons.refresh_rounded,
-                            size: 12,
+                            size: 14,
                             color: t.connected ? p.info : p.muted,
                           ),
-                          const SizedBox(width: 4),
+                          const SizedBox(width: ZynvoSpace.micro),
                           Text(
                             'Reset',
                             style: p.bodyStyle(
-                              size: 11,
+                              size: ZynvoType.xs,
                               weight: FontWeight.w600,
                               color: t.connected ? p.info : p.muted,
                             ),
@@ -587,7 +601,7 @@ class _ControlScreenState extends State<ControlScreen> {
 
         // Manual Mode Contactor Controls (Only shown in Manual mode)
         if (isManual) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: ZynvoSpace.x2),
           Builder(
             builder: (context) {
               final mainsActive = t.loadSource == LoadSource.mains;
@@ -647,7 +661,7 @@ class _ControlScreenState extends State<ControlScreen> {
                       },
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: ZynvoSpace.x1),
                   Expanded(
                     child: _ManualContactorButton(
                       label: 'DG Load',
@@ -709,15 +723,15 @@ class _ManualContactorButton extends StatelessWidget {
       child: AnimatedOpacity(
         duration: const Duration(milliseconds: 200),
         opacity: enabled ? 1.0 : 0.48,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(ZynvoRadius.control),
-            color: p.surface,
-            border: Border.all(
-              color: active ? accentColor : p.border,
-              width: active ? 1.4 : 1.0,
-            ),
+        child: ZynvoGlassSurface(
+          blurSigma: 12,
+          borderRadius: ZynvoRadius.control,
+          borderColor: active ? accentColor : p.borderStrong,
+          borderWidth: active ? 1.4 : 1.0,
+          tintColor: active ? accentColor.withAlpha(p.isDark ? 34 : 20) : null,
+          padding: const EdgeInsets.symmetric(
+            horizontal: ZynvoSpace.x2,
+            vertical: ZynvoSpace.x1,
           ),
           child: Row(
             children: [
@@ -731,8 +745,8 @@ class _ManualContactorButton extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: p.bodyStyle(
-                        size: 12.5,
-                        weight: FontWeight.w600,
+                        size: ZynvoType.sm,
+                        weight: FontWeight.w700,
                         color: active ? accentColor : p.text,
                       ),
                     ),
@@ -742,7 +756,7 @@ class _ManualContactorButton extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: p.monoStyle(
-                        size: 9.8,
+                        size: ZynvoType.xs,
                         weight: FontWeight.w500,
                         color: active ? accentColor : p.muted,
                       ),
@@ -750,7 +764,7 @@ class _ManualContactorButton extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: ZynvoSpace.x1),
               Container(
                 width: 8,
                 height: 8,
