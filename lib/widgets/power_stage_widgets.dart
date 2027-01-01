@@ -25,13 +25,42 @@ class _HardwareStudioStageState extends State<HardwareStudioStage>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
 
+  bool _needsAnimation(ControllerTelemetry t, LoadSource activeSource) {
+    if (!t.connected) return false;
+    final showDg = activeSource == LoadSource.dg;
+    if (showDg) {
+      return t.engineState == EngineState.running ||
+          t.engineState == EngineState.cranking ||
+          t.engineState == EngineState.cooldown ||
+          t.loadSource == LoadSource.dg;
+    }
+    return t.mainsPresent || t.mainsVoltage > 160;
+  }
+
+  void _syncAnimation() {
+    final active = _needsAnimation(widget.telemetry, widget.activeSource);
+    if (active && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!active && _ctrl.isAnimating) {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2400),
-    )..repeat();
+    );
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant HardwareStudioStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAnimation();
   }
 
   @override
@@ -59,13 +88,14 @@ class _HardwareStudioStageState extends State<HardwareStudioStage>
         t.connected && t.loadSource == widget.activeSource && t.loadSource != LoadSource.none;
     final feederColor = showDg ? p.ok : p.info;
 
-    return SizedBox(
-      height: 196,
-      width: double.infinity,
-      child: AnimatedBuilder(
-        animation: _ctrl,
-        builder: (context, _) {
-          final v = _ctrl.value;
+    return RepaintBoundary(
+      child: SizedBox(
+        height: 192,
+        width: double.infinity,
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (context, _) {
+            final v = _ctrl.value;
 
           // Subtle diesel engine rumble or cranking shake on DG image only
           double dx = 0;
@@ -167,7 +197,8 @@ class _HardwareStudioStageState extends State<HardwareStudioStage>
                 ),
             ],
           );
-        },
+          },
+        ),
       ),
     );
   }
@@ -391,13 +422,34 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
 
+  bool _needsFlow(ControllerTelemetry t) =>
+      t.connected &&
+      (t.loadSource == LoadSource.mains || t.loadSource == LoadSource.dg);
+
+  void _syncFlow() {
+    final active = _needsFlow(widget.telemetry);
+    if (active && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!active && _ctrl.isAnimating) {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
-    )..repeat();
+    );
+    _syncFlow();
+  }
+
+  @override
+  void didUpdateWidget(covariant ObsidianPowerFlowBus oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncFlow();
   }
 
   @override
@@ -436,10 +488,11 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
                     ? 'CRANKING'
                     : 'NO LOAD';
 
-    return ObsidianChassisCard(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      borderRadius: 22,
-      child: Column(
+    return RepaintBoundary(
+      child: ObsidianChassisCard(
+        padding: const EdgeInsets.all(ZynvoSpace.x2),
+        borderRadius: ZynvoRadius.card,
+        child: Column(
         children: [
           Row(
             children: [
@@ -592,7 +645,8 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
               ),
             ],
           ),
-        ],
+          ],
+        ),
       ),
     );
   }

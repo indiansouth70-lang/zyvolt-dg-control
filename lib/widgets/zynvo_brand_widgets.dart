@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../theme/zynvo_theme.dart';
 import '../utils/haptics.dart';
@@ -89,7 +88,7 @@ class _ZynvoLogoPainter extends CustomPainter {
       oldDelegate.primary != primary || oldDelegate.accent != accent;
 }
 
-/// Soft Atmospheric Ambient Light Backdrop behind layered glass cards
+/// Soft Atmospheric Ambient Light Backdrop (GPU-cached via RepaintBoundary)
 class ZynvoAmbientBackground extends StatelessWidget {
   final Widget child;
   final Color? tintColor;
@@ -113,47 +112,52 @@ class ZynvoAmbientBackground extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          IgnorePointer(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 520),
-              curve: Curves.easeOutCubic,
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: const Alignment(0.0, -0.82),
-                  radius: 1.05,
-                  colors: [
-                    topColor.withAlpha(topAlpha),
-                    topColor.withAlpha(0),
-                  ],
+          RepaintBoundary(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0.0, -0.82),
+                    radius: 1.05,
+                    colors: [
+                      topColor.withAlpha(topAlpha),
+                      topColor.withAlpha(0),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-          IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: const Alignment(1.05, -0.05),
-                  radius: 0.92,
-                  colors: [
-                    p.ambientSide.withAlpha(sideAlpha),
-                    p.ambientSide.withAlpha(0),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: const Alignment(-0.95, 0.78),
-                  radius: 0.98,
-                  colors: [
-                    p.ambientTop.withAlpha(lowAlpha),
-                    p.ambientTop.withAlpha(0),
-                  ],
-                ),
+          RepaintBoundary(
+            child: IgnorePointer(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: const Alignment(1.05, -0.05),
+                        radius: 0.92,
+                        colors: [
+                          p.ambientSide.withAlpha(sideAlpha),
+                          p.ambientSide.withAlpha(0),
+                        ],
+                      ),
+                    ),
+                  ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: const Alignment(-0.95, 0.78),
+                        radius: 0.98,
+                        colors: [
+                          p.ambientTop.withAlpha(lowAlpha),
+                          p.ambientTop.withAlpha(0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -164,7 +168,7 @@ class ZynvoAmbientBackground extends StatelessWidget {
   }
 }
 
-/// Layered Frosted Glass Surface with crisp specular edge
+/// Zero-Jank Layered Glass Surface (no offscreen BackdropFilter blur pass)
 class ZynvoGlassSurface extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -179,7 +183,7 @@ class ZynvoGlassSurface extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.all(ZynvoSpace.x2),
     this.borderRadius = ZynvoRadius.card,
-    this.blurSigma = 16,
+    this.blurSigma = 0,
     this.tintColor,
     this.borderColor,
     this.borderWidth = 1,
@@ -189,49 +193,38 @@ class ZynvoGlassSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
     final radius = BorderRadius.circular(borderRadius);
-    final baseTop = tintColor ?? p.chassisTop;
-    final baseBottom = tintColor ?? p.chassisBottom;
+    final baseTop = tintColor ?? (p.isDark ? const Color(0xE0212832) : const Color(0xEBFFFFFF));
+    final baseBottom = tintColor ?? (p.isDark ? const Color(0xD6161B22) : const Color(0xDCF6F7F4));
 
-    return DecoratedBox(
+    return Container(
+      padding: padding,
       decoration: BoxDecoration(
         borderRadius: radius,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [baseTop, baseBottom],
+        ),
+        border: Border.all(
+          color: borderColor ?? p.borderStrong,
+          width: borderWidth,
+        ),
         boxShadow: [
           BoxShadow(
             color: p.isDark
-                ? Colors.black.withAlpha(88)
-                : const Color(0xFF0F172A).withAlpha(18),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+                ? Colors.black.withAlpha(76)
+                : const Color(0xFF0F172A).withAlpha(16),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              borderRadius: radius,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [baseTop, baseBottom],
-              ),
-              border: Border.all(
-                color: borderColor ?? p.borderStrong,
-                width: borderWidth,
-              ),
-            ),
-            child: child,
-          ),
-        ),
-      ),
+      child: child,
     );
   }
 }
 
-/// Layered Frosted Glass Card (aligned to ZynvoRadius.card & 8pt grid)
+/// Layered Glass Card (aligned to ZynvoRadius.card & 8pt grid)
 class ObsidianChassisCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -249,7 +242,6 @@ class ObsidianChassisCard extends StatelessWidget {
     return ZynvoGlassSurface(
       padding: padding,
       borderRadius: borderRadius,
-      blurSigma: 14,
       child: child,
     );
   }
@@ -267,7 +259,7 @@ class SegmentOption<T> {
   });
 }
 
-/// Recessed Frosted Glass Multi-Way Gliding Switch (2-Way or 3-Way, 8pt height)
+/// Recessed Multi-Way Gliding Switch (zero-jank, 8pt height, concentric 12/8px corners)
 class ObsidianSlidingSegment<T> extends StatelessWidget {
   final T value;
   final List<SegmentOption<T>> options;
@@ -289,53 +281,53 @@ class ObsidianSlidingSegment<T> extends StatelessWidget {
         ? 0.0
         : -1.0 + (2.0 * activeIdx / (options.length - 1));
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(ZynvoRadius.control),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: Container(
-          height: ZynvoSpace.x6,
-          padding: const EdgeInsets.all(ZynvoSpace.micro),
-          decoration: BoxDecoration(
-            color: p.wellBg,
-            borderRadius: BorderRadius.circular(ZynvoRadius.control),
-            border: Border.all(color: p.borderStrong, width: 1),
-          ),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final pillWidth = constraints.maxWidth / options.length;
-              return Stack(
-                children: [
-                  AnimatedAlign(
-                    duration: const Duration(milliseconds: 280),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment(alignX, 0),
-                    child: Container(
-                      width: pillWidth,
-                      height: double.infinity,
-                      decoration: BoxDecoration(
-                        color: p.isDark
-                            ? const Color(0xD927303A)
-                            : const Color(0xF5FFFFFF),
-                        borderRadius: BorderRadius.circular(ZynvoRadius.nested),
-                        border: Border.all(
-                          color: p.isDark
-                              ? Colors.white.withAlpha(36)
-                              : const Color(0xFF0F172A).withAlpha(24),
-                          width: 1,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: p.isDark
-                                ? Colors.black.withAlpha(80)
-                                : const Color(0xFF0F172A).withAlpha(20),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
+    return Container(
+      height: ZynvoSpace.x6,
+      padding: const EdgeInsets.all(ZynvoSpace.micro),
+      decoration: BoxDecoration(
+        color: p.isDark ? const Color(0xD912161C) : const Color(0xCCE4E6E2),
+        borderRadius: BorderRadius.circular(ZynvoRadius.control),
+        border: Border.all(color: p.borderStrong, width: 1),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final pillWidth = constraints.maxWidth / options.length;
+          return Stack(
+            children: [
+              AnimatedAlign(
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment(alignX, 0),
+                child: Container(
+                  width: pillWidth,
+                  height: double.infinity,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: p.isDark
+                          ? const [Color(0xFF2B3440), Color(0xFF1F262F)]
+                          : const [Color(0xFFFFFFFF), Color(0xFFF3F4F1)],
                     ),
+                    borderRadius: BorderRadius.circular(ZynvoRadius.nested),
+                    border: Border.all(
+                      color: p.isDark
+                          ? Colors.white.withAlpha(36)
+                          : const Color(0xFF0F172A).withAlpha(24),
+                      width: 1,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: p.isDark
+                            ? Colors.black.withAlpha(72)
+                            : const Color(0xFF0F172A).withAlpha(18),
+                        blurRadius: 5,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
+                ),
+              ),
                   Row(
                     children: options.map((opt) {
                       final active = opt.value == value;
@@ -384,9 +376,7 @@ class ObsidianSlidingSegment<T> extends StatelessWidget {
               );
             },
           ),
-        ),
-      ),
-    );
+      );
   }
 }
 
@@ -672,7 +662,19 @@ class _LiveAcWaveWidgetState extends State<LiveAcWaveWidget>
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1100),
-    )..repeat();
+    );
+    if (widget.active) _ctrl.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant LiveAcWaveWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!widget.active && _ctrl.isAnimating) {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
   }
 
   @override
@@ -683,18 +685,20 @@ class _LiveAcWaveWidgetState extends State<LiveAcWaveWidget>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (_, __) {
-        return CustomPaint(
-          size: Size(widget.width, widget.height),
-          painter: _SineWavePainter(
-            phase: _ctrl.value * 2 * math.pi,
-            active: widget.active,
-            color: widget.color,
-          ),
-        );
-      },
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (_, __) {
+          return CustomPaint(
+            size: Size(widget.width, widget.height),
+            painter: _SineWavePainter(
+              phase: _ctrl.value * 2 * math.pi,
+              active: widget.active,
+              color: widget.color,
+            ),
+          );
+        },
+      ),
     );
   }
 }
