@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../models/controller_models.dart';
 import '../theme/zynvo_theme.dart';
+import '../utils/haptics.dart';
 import 'zynvo_brand_widgets.dart';
 
 /// 3D Hardware Stage with Pixel-Aligned Live Electrical & Mechanical Animations
@@ -24,13 +25,42 @@ class _HardwareStudioStageState extends State<HardwareStudioStage>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
 
+  bool _needsAnimation(ControllerTelemetry t, LoadSource activeSource) {
+    if (!t.connected) return false;
+    final showDg = activeSource == LoadSource.dg;
+    if (showDg) {
+      return t.engineState == EngineState.running ||
+          t.engineState == EngineState.cranking ||
+          t.engineState == EngineState.cooldown ||
+          t.loadSource == LoadSource.dg;
+    }
+    return t.mainsPresent || t.mainsVoltage > 160;
+  }
+
+  void _syncAnimation() {
+    final active = _needsAnimation(widget.telemetry, widget.activeSource);
+    if (active && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!active && _ctrl.isAnimating) {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2400),
-    )..repeat();
+    );
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant HardwareStudioStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAnimation();
   }
 
   @override
@@ -58,13 +88,14 @@ class _HardwareStudioStageState extends State<HardwareStudioStage>
         t.connected && t.loadSource == widget.activeSource && t.loadSource != LoadSource.none;
     final feederColor = showDg ? p.ok : p.info;
 
-    return SizedBox(
-      height: 196,
-      width: double.infinity,
-      child: AnimatedBuilder(
-        animation: _ctrl,
-        builder: (context, _) {
-          final v = _ctrl.value;
+    return RepaintBoundary(
+      child: SizedBox(
+        height: 192,
+        width: double.infinity,
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (context, _) {
+            final v = _ctrl.value;
 
           // Subtle diesel engine rumble or cranking shake on DG image only
           double dx = 0;
@@ -81,34 +112,21 @@ class _HardwareStudioStageState extends State<HardwareStudioStage>
             alignment: Alignment.center,
             clipBehavior: Clip.none,
             children: [
-              // Expanding studio floor power ripple when active hardware feeds load
-              if ((showDg && dgOnLoad) || (!showDg && mainsOnLoad))
-                Positioned(
-                  bottom: 18,
-                  child: CustomPaint(
-                    size: const Size(240, 44),
-                    painter: _FloorRipplePainter(
-                      progress: v,
-                      color: feederColor,
-                    ),
-                  ),
-                ),
-
-              // Ground contact shadow
+              // Subtle grounded contact shadow
               Positioned(
-                bottom: 22,
+                bottom: 24,
                 child: Container(
-                  width: 210,
-                  height: 22,
+                  width: 196,
+                  height: 14,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(999),
                     boxShadow: [
                       BoxShadow(
                         color: p.isDark
-                            ? Colors.black.withAlpha(190)
-                            : const Color(0xFF0F172A).withAlpha(42),
-                        blurRadius: 24,
-                        spreadRadius: 4,
+                            ? Colors.black.withAlpha(90)
+                            : const Color(0xFF0F172A).withAlpha(24),
+                        blurRadius: 12,
+                        spreadRadius: 0,
                       ),
                     ],
                   ),
@@ -179,40 +197,11 @@ class _HardwareStudioStageState extends State<HardwareStudioStage>
                 ),
             ],
           );
-        },
+          },
+        ),
       ),
     );
   }
-}
-
-class _FloorRipplePainter extends CustomPainter {
-  final double progress;
-  final Color color;
-
-  const _FloorRipplePainter({required this.progress, required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    for (int i = 0; i < 2; i++) {
-      final t = (progress + i * 0.5) % 1.0;
-      final rx = 58 + t * 56;
-      final ry = 10 + t * 11;
-      final alpha = ((1.0 - t) * 110).round().clamp(0, 255);
-      final paint = Paint()
-        ..color = color.withAlpha(alpha)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6;
-      canvas.drawOval(
-        Rect.fromCenter(center: center, width: rx * 2, height: ry * 2),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _FloorRipplePainter oldDelegate) =>
-      oldDelegate.progress != progress || oldDelegate.color != color;
 }
 
 class _DgLiveOverlayPainter extends CustomPainter {
@@ -433,13 +422,34 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
 
+  bool _needsFlow(ControllerTelemetry t) =>
+      t.connected &&
+      (t.loadSource == LoadSource.mains || t.loadSource == LoadSource.dg);
+
+  void _syncFlow() {
+    final active = _needsFlow(widget.telemetry);
+    if (active && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!active && _ctrl.isAnimating) {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
-    )..repeat();
+    );
+    _syncFlow();
+  }
+
+  @override
+  void didUpdateWidget(covariant ObsidianPowerFlowBus oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncFlow();
   }
 
   @override
@@ -478,10 +488,11 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
                     ? 'CRANKING'
                     : 'NO LOAD';
 
-    return ObsidianChassisCard(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      borderRadius: 22,
-      child: Column(
+    return RepaintBoundary(
+      child: ObsidianChassisCard(
+        padding: const EdgeInsets.all(ZynvoSpace.x2),
+        borderRadius: ZynvoRadius.card,
+        child: Column(
         children: [
           Row(
             children: [
@@ -528,15 +539,6 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
                         : p.borderStrong,
                     width: 1.8,
                   ),
-                  boxShadow: (mainsOnLoad || dgOnLoad)
-                      ? [
-                          BoxShadow(
-                            color: loadColor.withAlpha(65),
-                            blurRadius: 16,
-                            spreadRadius: 1,
-                          ),
-                        ]
-                      : null,
                 ),
                 child: Center(
                   child: LoadFacilityIcon(size: 22, color: loadColor),
@@ -588,13 +590,13 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
                     Text(
                       'Mains',
                       maxLines: 1,
-                      style: p.bodyStyle(size: 10.5, color: p.muted),
+                      style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                     ),
                     Text(
                       '${t.mainsVoltage} V',
                       maxLines: 1,
                       style: p.monoStyle(
-                        size: 12.5,
+                        size: ZynvoType.xs,
                         weight: FontWeight.w700,
                         color: mainsOnLoad || mainsPresent ? p.text : p.textSec,
                       ),
@@ -610,7 +612,7 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: p.monoStyle(
-                        size: 10,
+                        size: ZynvoType.xs,
                         weight: FontWeight.w700,
                         color: loadColor,
                         letterSpacing: 1.0,
@@ -627,13 +629,13 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
                     Text(
                       'DG Gen',
                       maxLines: 1,
-                      style: p.bodyStyle(size: 10.5, color: p.muted),
+                      style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                     ),
                     Text(
                       '${t.dgVoltage} V',
                       maxLines: 1,
                       style: p.monoStyle(
-                        size: 12.5,
+                        size: ZynvoType.xs,
                         weight: FontWeight.w700,
                         color: dgOnLoad || dgPresent ? p.text : p.textSec,
                       ),
@@ -643,7 +645,8 @@ class _ObsidianPowerFlowBusState extends State<ObsidianPowerFlowBus>
               ),
             ],
           ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -670,7 +673,10 @@ class _SourceNodeButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
     return GestureDetector(
-      onTap: onTap,
+      onTap: () {
+        ZynvoHaptics.select();
+        onTap();
+      },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 220),
         width: 44,
@@ -688,14 +694,6 @@ class _SourceNodeButton extends StatelessWidget {
                         : p.border,
             width: active || selected ? 1.6 : 1.0,
           ),
-          boxShadow: active
-              ? [
-                  BoxShadow(
-                    color: accentColor.withAlpha(55),
-                    blurRadius: 12,
-                  ),
-                ]
-              : null,
         ),
         child: Center(child: icon),
       ),

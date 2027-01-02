@@ -1,27 +1,42 @@
-# ZYVOLT DG CONTROL — Flutter UI Starter v1.1
+# ZYNVO — AMF & Diesel Generator BLE Controller
 
-This project is a **visual demo starter only**. It is not yet connected to an ESP32 or a real DG.
+Flutter Android controller app for ESP32-based ZYNVO / ZYVOLT AMF and Diesel Generator panels.
 
-## Dashboard includes
-- DG running/stopped demo status
-- Mains status placeholder
-- DG voltage placeholder
-- Frequency (Hz) placeholder
-- Battery voltage placeholder
-- Running-hours placeholder
-- Fault count and fault-history placeholder
-- Demo START / STOP and AUTO / MANUAL controls
-- Demo Bluetooth connect/disconnect UI
+## Features
+- **Live Telemetry**: Mains & DG voltage, engine state (Standby / Cranking / Running / Cooldown / Fault), load bus source, runtime, service hours, and optional frequency (`hz`) & battery voltage (`bv`).
+- **Control**: Auto AMF / Manual mode switch, manual Start / Stop (including during cooldown), and manual Mains / DG contactor controls.
+- **Multi-Controller BLE Manager**: Scan, save, rename, remove, and connect to multiple units with automatic reconnect after unexpected drops.
+- **Controller-Verified Settings**: PIN-protected Auto, Manual, Limits, Open-Wire Protection, Fault Buzzer Alarm, and PIN change/reset. Supports both 9/8-field and 8/7-field timer packets.
+- **Diagnostics & Persistent History**: Active fault alert banner, clear fault action, and persisted Fault/Event logs stored on-device with one-tap clear.
+- **OTA Updates**: Verified GitHub release update check on startup and in the About tab with HTTPS/host validation and HTTP status checks.
+- **Dark & Light Theme**: Persistent theme preference.
 
-## Build later on Windows 11
-Install Flutter SDK and Android Studio, then open a terminal in this project folder:
-    flutter pub get
-    flutter run
+## Project Structure
+```text
+lib/
+  main.dart
+  models/controller_models.dart
+  screens/
+    control_screen.dart
+    faults_about_screens.dart
+    settings_screen.dart
+    splash_screen.dart
+  services/ble_controller_service.dart
+  theme/zynvo_theme.dart
+  widgets/
+    power_stage_widgets.dart
+    zynvo_brand_widgets.dart
+test/
+  ble_and_models_test.dart
+```
 
-For an Android APK:
-    flutter build apk --release
+## Development
+```bash
+flutter pub get
+flutter analyze --no-fatal-infos
+flutter test
+flutter build apk --release
+```
 
-iPhone builds normally require macOS with Xcode.
-
-## Before real DG use
-Implement and test BLE communication, command acknowledgement, authentication, timeouts, watchdog/fail-safe behavior, hardware interlocks, and the protocol between ESP32 and Arduino UNO. The current controls only change demo UI state; all measurements are placeholders.
+## Before Real DG Deployment
+Verify BLE commands, PIN lockout behavior, hardware interlocks, watchdog/fail-safe logic, and emergency stop behavior on the physical panel before leaving the generator unattended.

@@ -3,8 +3,10 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/controller_models.dart';
+import '../services/app_lock_service.dart';
 import '../services/ble_controller_service.dart';
 import '../theme/zynvo_theme.dart';
+import '../utils/haptics.dart';
 import '../widgets/zynvo_brand_widgets.dart';
 
 enum _LogTab { faults, events }
@@ -21,6 +23,53 @@ class FaultsScreen extends StatefulWidget {
 class _FaultsScreenState extends State<FaultsScreen> {
   _LogTab _tab = _LogTab.faults;
 
+  Future<void> _confirmClearLogs() async {
+    final p = ZynvoPalette.of(context);
+    final faultsOnly = _tab == _LogTab.faults;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(ZynvoRadius.card),
+          side: BorderSide(color: p.borderStrong),
+        ),
+        title: Text(
+          faultsOnly ? 'Clear Fault Log' : 'Clear Event Log',
+          style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
+        ),
+        content: Text(
+          faultsOnly
+              ? 'Remove all saved fault records from this phone?'
+              : 'Remove all saved event and fault records from this phone?',
+          style: p.bodyStyle(size: ZynvoType.sm, color: p.textSec),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              ZynvoHaptics.tap();
+              Navigator.of(ctx).pop(false);
+            },
+            child: Text('Cancel', style: p.bodyStyle(color: p.muted)),
+          ),
+          TextButton(
+            onPressed: () {
+              ZynvoHaptics.heavy();
+              Navigator.of(ctx).pop(true);
+            },
+            child: Text(
+              'Clear',
+              style: p.bodyStyle(color: p.danger, weight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await widget.ble.clearEventLogs(faultsOnly: faultsOnly);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = ZynvoPalette.of(context);
@@ -34,9 +83,44 @@ class _FaultsScreenState extends State<FaultsScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: Text(
-            'Diagnostics',
-            style: p.displayStyle(size: 20, weight: FontWeight.w600),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Diagnostics',
+                style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
+              ),
+              if (items.isNotEmpty)
+                GestureDetector(
+                  onTap: _confirmClearLogs,
+                  child: Container(
+                    height: 30,
+                    padding: const EdgeInsets.symmetric(horizontal: 11),
+                    decoration: BoxDecoration(
+                      color: p.isDark
+                          ? Colors.white.withAlpha(15)
+                          : const Color(0xFF121316).withAlpha(15),
+                      borderRadius: BorderRadius.circular(ZynvoRadius.control),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.delete_outline_rounded,
+                          size: 13.5,
+                          color: p.textSec,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Clear',
+                          style: p.bodyStyle(size: ZynvoType.xs, color: p.textSec),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -72,7 +156,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
                           Text(
                             t.faultName ?? 'Fault #${t.faultCode}',
                             style: p.displayStyle(
-                              size: 15,
+                              size: ZynvoType.sm,
                               weight: FontWeight.w600,
                               color: p.danger,
                             ),
@@ -80,7 +164,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
                           const SizedBox(height: 2),
                           Text(
                             'Mains ${t.mainsVoltage}V · DG ${t.dgVoltage}V',
-                            style: p.monoStyle(size: 11.5, color: p.muted),
+                            style: p.monoStyle(size: ZynvoType.xs, color: p.muted),
                           ),
                         ],
                       ),
@@ -89,20 +173,29 @@ class _FaultsScreenState extends State<FaultsScreen> {
                 ),
                 const SizedBox(height: 14),
                 GestureDetector(
-                  onTap: () => widget.ble.clearFaults(),
-                  child: Container(
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: p.danger,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Center(
-                      child: Text(
-                        'Acknowledge & Clear Fault',
-                        style: p.bodyStyle(
-                          size: 13,
-                          weight: FontWeight.w600,
-                          color: Colors.white,
+                  onTap: t.connected
+                      ? () {
+                          ZynvoHaptics.heavy();
+                          widget.ble.clearFaults();
+                        }
+                      : null,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: t.connected ? 1.0 : 0.45,
+                    child: Container(
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: p.danger,
+                        borderRadius: BorderRadius.circular(ZynvoRadius.control),
+                      ),
+                      child: Center(
+                        child: Text(
+                          'Acknowledge & Clear Fault',
+                          style: p.bodyStyle(
+                            size: ZynvoType.sm,
+                            weight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
@@ -133,12 +226,12 @@ class _FaultsScreenState extends State<FaultsScreen> {
                     children: [
                       Text(
                         'System Normal',
-                        style: p.displayStyle(size: 14.5, weight: FontWeight.w600),
+                        style: p.displayStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         'No active trips',
-                        style: p.bodyStyle(size: 11.5, color: p.muted),
+                        style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                       ),
                     ],
                   ),
@@ -166,7 +259,7 @@ class _FaultsScreenState extends State<FaultsScreen> {
             child: Center(
               child: Text(
                 _tab == _LogTab.faults ? 'No faults recorded' : 'No events yet',
-                style: p.bodyStyle(size: 12.5, color: p.muted),
+                style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
               ),
             ),
           )
@@ -198,19 +291,19 @@ class _FaultsScreenState extends State<FaultsScreen> {
                           children: [
                             Text(
                               item.title,
-                              style: p.bodyStyle(size: 13, weight: FontWeight.w600),
+                              style: p.bodyStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               item.detail,
-                              style: p.bodyStyle(size: 11.5, color: p.muted),
+                              style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
                             ),
                           ],
                         ),
                       ),
                       Text(
-                        item.timeString,
-                        style: p.monoStyle(size: 11, color: p.muted),
+                        item.dateTimeShort,
+                        style: p.monoStyle(size: ZynvoType.xs, color: p.muted),
                       ),
                     ],
                   ),
@@ -225,20 +318,23 @@ class _FaultsScreenState extends State<FaultsScreen> {
 
 class AboutScreen extends StatefulWidget {
   final BleControllerService ble;
+  final AppLockService? appLock;
 
-  const AboutScreen({super.key, required this.ble});
+  const AboutScreen({super.key, required this.ble, this.appLock});
 
   @override
   State<AboutScreen> createState() => _AboutScreenState();
 }
 
 class _AboutScreenState extends State<AboutScreen> {
-  String _appVersion = '2.0.0';
+  String _appVersion = '2.1.0';
   bool _checkingOta = false;
   bool _downloading = false;
+  bool _togglingLock = false;
   double _downloadProgress = 0.0;
   OtaUpdateInfo? _otaInfo;
   String? _otaStatusText;
+  bool _otaIsError = false;
 
   @override
   void initState() {
@@ -259,19 +355,24 @@ class _AboutScreenState extends State<AboutScreen> {
     setState(() {
       _checkingOta = true;
       _otaStatusText = null;
+      _otaIsError = false;
     });
     try {
       final info = await widget.ble.checkForOtaUpdate();
       if (!mounted) return;
       setState(() {
         _otaInfo = info;
+        _otaIsError = false;
         _otaStatusText = info.updateAvailable
             ? 'v${info.latestVersion} available'
             : 'Up to date (v${info.currentVersion})';
       });
     } catch (_) {
       if (mounted) {
-        setState(() => _otaStatusText = 'Update check failed');
+        setState(() {
+          _otaIsError = true;
+          _otaStatusText = 'Update check failed — check internet';
+        });
       }
     } finally {
       if (mounted) setState(() => _checkingOta = false);
@@ -284,17 +385,22 @@ class _AboutScreenState extends State<AboutScreen> {
     setState(() {
       _downloading = true;
       _downloadProgress = 0;
+      _otaIsError = false;
     });
     try {
       await widget.ble.downloadAndInstallApk(
         url,
+        expectedSha256: _otaInfo?.sha256 ?? '',
         onProgress: (prog) {
           if (mounted) setState(() => _downloadProgress = prog);
         },
       );
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        setState(() => _otaStatusText = 'Download failed');
+        setState(() {
+          _otaIsError = true;
+          _otaStatusText = 'Download failed: ${e.toString().replaceFirst('Exception: ', '')}';
+        });
       }
     } finally {
       if (mounted) setState(() => _downloading = false);
@@ -320,7 +426,7 @@ class _AboutScreenState extends State<AboutScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 2),
           child: Text(
             'About',
-            style: p.displayStyle(size: 20, weight: FontWeight.w600),
+            style: p.displayStyle(size: ZynvoType.lg, weight: FontWeight.w600),
           ),
         ),
         const SizedBox(height: 12),
@@ -335,7 +441,7 @@ class _AboutScreenState extends State<AboutScreen> {
                 height: 56,
                 decoration: BoxDecoration(
                   color: p.isDark ? const Color(0xFF0D1017) : const Color(0xFF121316),
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(ZynvoRadius.card),
                   border: Border.all(color: p.borderStrong),
                 ),
                 child: Center(
@@ -354,7 +460,7 @@ class _AboutScreenState extends State<AboutScreen> {
                     Text(
                       'ZYNVO',
                       style: p.displayStyle(
-                        size: 20,
+                        size: ZynvoType.lg,
                         weight: FontWeight.w800,
                         letterSpacing: 3.2,
                       ),
@@ -362,7 +468,7 @@ class _AboutScreenState extends State<AboutScreen> {
                     const SizedBox(height: 3),
                     Text(
                       'DG Control System · v$_appVersion',
-                      style: p.monoStyle(size: 11.5, color: p.muted),
+                      style: p.monoStyle(size: ZynvoType.xs, color: p.muted),
                     ),
                   ],
                 ),
@@ -384,11 +490,11 @@ class _AboutScreenState extends State<AboutScreen> {
                 children: [
                   Text(
                     'App Update',
-                    style: p.displayStyle(size: 14.5, weight: FontWeight.w600),
+                    style: p.displayStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                   ),
                   Text(
                     'v$_appVersion',
-                    style: p.monoStyle(size: 11.5, color: p.muted),
+                    style: p.monoStyle(size: ZynvoType.xs, color: p.muted),
                   ),
                 ],
               ),
@@ -397,8 +503,12 @@ class _AboutScreenState extends State<AboutScreen> {
                 Text(
                   _otaStatusText!,
                   style: p.bodyStyle(
-                    size: 12.5,
-                    color: (_otaInfo?.updateAvailable ?? false) ? p.accent : p.ok,
+                    size: ZynvoType.xs,
+                    color: _otaIsError
+                        ? p.danger
+                        : (_otaInfo?.updateAvailable ?? false)
+                            ? p.accent
+                            : p.ok,
                   ),
                 ),
               ],
@@ -406,13 +516,13 @@ class _AboutScreenState extends State<AboutScreen> {
                 const SizedBox(height: 6),
                 Text(
                   _otaInfo!.notes,
-                  style: p.bodyStyle(size: 12, color: p.textSec),
+                  style: p.bodyStyle(size: ZynvoType.xs, color: p.textSec),
                 ),
               ],
               if (_downloading) ...[
                 const SizedBox(height: 12),
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
+                  borderRadius: BorderRadius.circular(ZynvoRadius.control),
                   child: LinearProgressIndicator(
                     value: _downloadProgress > 0 ? _downloadProgress : null,
                     backgroundColor: p.wellBg,
@@ -429,13 +539,13 @@ class _AboutScreenState extends State<AboutScreen> {
                     height: 44,
                     decoration: BoxDecoration(
                       color: p.accent,
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(ZynvoRadius.control),
                     ),
                     child: Center(
                       child: Text(
                         'Download & Install v${_otaInfo!.latestVersion}',
                         style: p.bodyStyle(
-                          size: 13,
+                          size: ZynvoType.sm,
                           weight: FontWeight.w600,
                           color: p.onAccent,
                         ),
@@ -452,7 +562,7 @@ class _AboutScreenState extends State<AboutScreen> {
                       color: p.isDark
                           ? Colors.white.withAlpha(16)
                           : const Color(0xFF121316).withAlpha(14),
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(ZynvoRadius.control),
                       border: Border.all(color: p.border),
                     ),
                     child: Row(
@@ -472,7 +582,7 @@ class _AboutScreenState extends State<AboutScreen> {
                         const SizedBox(width: 8),
                         Text(
                           _checkingOta ? 'Checking...' : 'Check for Updates',
-                          style: p.bodyStyle(size: 13, weight: FontWeight.w600),
+                          style: p.bodyStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                         ),
                       ],
                     ),
@@ -481,6 +591,100 @@ class _AboutScreenState extends State<AboutScreen> {
             ],
           ),
         ),
+
+        if (widget.appLock != null) ...[
+          const SizedBox(height: 12),
+          AnimatedBuilder(
+            animation: widget.appLock!,
+            builder: (context, _) {
+              final lock = widget.appLock!;
+              return ObsidianChassisCard(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: (lock.enabled ? p.ok : p.accent).withAlpha(24),
+                        border: Border.all(
+                          color: (lock.enabled ? p.ok : p.accent).withAlpha(90),
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.fingerprint_rounded,
+                        size: 20,
+                        color: lock.enabled ? p.ok : p.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'App Lock',
+                            style: p.displayStyle(
+                              size: ZynvoType.sm,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            'Fingerprint, face or phone PIN',
+                            style: p.bodyStyle(size: ZynvoType.xs, color: p.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: _togglingLock
+                          ? null
+                          : () async {
+                              ZynvoHaptics.select();
+                              setState(() => _togglingLock = true);
+                              final ok = await lock.setEnabled(!lock.enabled);
+                              if (!ok) ZynvoHaptics.error();
+                              if (mounted) {
+                                setState(() => _togglingLock = false);
+                              }
+                            },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        width: 44,
+                        height: 25,
+                        padding: const EdgeInsets.all(2.5),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(ZynvoRadius.control),
+                          color: lock.enabled
+                              ? p.ok
+                              : p.isDark
+                                  ? Colors.white.withAlpha(30)
+                                  : const Color(0xFF121316).withAlpha(36),
+                        ),
+                        child: AnimatedAlign(
+                          duration: const Duration(milliseconds: 200),
+                          alignment: lock.enabled
+                              ? Alignment.centerRight
+                              : Alignment.centerLeft,
+                          child: Container(
+                            width: 20,
+                            height: 20,
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
 
         const SizedBox(height: 12),
 
@@ -552,11 +756,11 @@ class _ContactRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label, style: p.bodyStyle(size: 11, color: p.muted)),
+                  Text(label, style: p.bodyStyle(size: ZynvoType.xs, color: p.muted)),
                   const SizedBox(height: 1),
                   Text(
                     value,
-                    style: p.bodyStyle(size: 13.5, weight: FontWeight.w600),
+                    style: p.bodyStyle(size: ZynvoType.sm, weight: FontWeight.w600),
                   ),
                 ],
               ),

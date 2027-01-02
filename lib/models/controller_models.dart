@@ -20,6 +20,8 @@ class ControllerTelemetry {
   final int runMinutes;
   final int serviceUsedMinutes;
   final int serviceIntervalHours;
+  final double? frequencyHz;
+  final double? batteryVoltage;
 
   const ControllerTelemetry({
     required this.connected,
@@ -37,6 +39,8 @@ class ControllerTelemetry {
     required this.runMinutes,
     required this.serviceUsedMinutes,
     required this.serviceIntervalHours,
+    this.frequencyHz,
+    this.batteryVoltage,
   });
 
   factory ControllerTelemetry.offline({String deviceName = 'No Controller'}) {
@@ -44,7 +48,7 @@ class ControllerTelemetry {
       connected: false,
       deviceName: deviceName,
       rssi: -99,
-      mode: ControlMode.auto,
+      mode: ControlMode.manual,
       engineState: EngineState.offline,
       loadSource: LoadSource.none,
       mainsVoltage: 0,
@@ -56,6 +60,8 @@ class ControllerTelemetry {
       runMinutes: 0,
       serviceUsedMinutes: 0,
       serviceIntervalHours: 250,
+      frequencyHz: null,
+      batteryVoltage: null,
     );
   }
 
@@ -75,11 +81,22 @@ class ControllerTelemetry {
     return dgVoltage > 0 ? dgVoltage : mainsVoltage;
   }
 
+  String get acStatusLabel {
+    if (!connected || !hasLiveAc) {
+      return frequencyHz != null ? '${frequencyHz!.toStringAsFixed(1)} Hz · Idle' : 'Idle';
+    }
+    if (frequencyHz != null && frequencyHz! > 0) {
+      return '${frequencyHz!.toStringAsFixed(1)} Hz · Live';
+    }
+    return 'AC Live';
+  }
+
   String get loadBannerLabel {
     if (!connected) return 'Disconnected';
     if (faultCode != 0 && faultName != null && faultName!.isNotEmpty) {
       return faultName!;
     }
+    if (mode == ControlMode.off) return 'System Off';
     if (loadSource == LoadSource.dg) return 'DG On Load';
     if (loadSource == LoadSource.mains) return 'Mains On Load';
     if (engineState == EngineState.cranking) return 'Cranking DG';
@@ -136,6 +153,10 @@ class ControllerTelemetry {
     int? runMinutes,
     int? serviceUsedMinutes,
     int? serviceIntervalHours,
+    double? frequencyHz,
+    bool clearFrequency = false,
+    double? batteryVoltage,
+    bool clearBatteryVoltage = false,
   }) {
     return ControllerTelemetry(
       connected: connected ?? this.connected,
@@ -153,6 +174,10 @@ class ControllerTelemetry {
       runMinutes: runMinutes ?? this.runMinutes,
       serviceUsedMinutes: serviceUsedMinutes ?? this.serviceUsedMinutes,
       serviceIntervalHours: serviceIntervalHours ?? this.serviceIntervalHours,
+      frequencyHz: clearFrequency ? null : (frequencyHz ?? this.frequencyHz),
+      batteryVoltage: clearBatteryVoltage
+          ? null
+          : (batteryVoltage ?? this.batteryVoltage),
     );
   }
 }
@@ -242,20 +267,49 @@ class ControllerEventLog {
     final s = timestamp.second.toString().padLeft(2, '0');
     return '$h:$m:$s';
   }
+
+  String get dateTimeShort {
+    final d = timestamp.day.toString().padLeft(2, '0');
+    final mo = timestamp.month.toString().padLeft(2, '0');
+    return '$d/$mo $timeString';
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'detail': detail,
+        'timestamp': timestamp.toIso8601String(),
+        'isFault': isFault,
+      };
+
+  factory ControllerEventLog.fromJson(Map<String, dynamic> map) {
+    final parsedTs = DateTime.tryParse((map['timestamp'] ?? '').toString());
+    return ControllerEventLog(
+      id: (map['id'] ?? '').toString(),
+      title: (map['title'] ?? 'Event').toString(),
+      detail: (map['detail'] ?? '').toString(),
+      timestamp: parsedTs ?? DateTime.now(),
+      isFault: map['isFault'] == true,
+    );
+  }
 }
 
 class OtaUpdateInfo {
   final String currentVersion;
   final String latestVersion;
   final String apkUrl;
+  final String sha256;
   final String notes;
   final bool updateAvailable;
+  final bool force;
 
   const OtaUpdateInfo({
     required this.currentVersion,
     required this.latestVersion,
     required this.apkUrl,
+    this.sha256 = '',
     required this.notes,
     required this.updateAvailable,
+    this.force = false,
   });
 }

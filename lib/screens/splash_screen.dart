@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/zynvo_theme.dart';
 import '../widgets/zynvo_brand_widgets.dart';
@@ -23,7 +24,7 @@ class _SplashScreenState extends State<SplashScreen>
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1200),
+      duration: const Duration(milliseconds: 950),
     )..forward();
 
     _exitTimer = Timer(const Duration(milliseconds: 1650), () {
@@ -45,20 +46,30 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
-    final p = ZynvoPalette.of(context);
+    // Opening screen is always bright regardless of dark/light theme preference.
+    const p = ZynvoPalette.light;
+    const brightBg = Color(0xFFFFFFFF);
 
-    return Scaffold(
-      backgroundColor: p.bg,
-      body: SafeArea(
-        child: Center(
-          child: AnimatedBuilder(
-            animation: _ctrl,
-            builder: (context, _) {
-              final t = _ctrl.value;
-              final markReveal = _easeInterval(t, 0.0, 0.42);
-              final lineSweep = _easeInterval(t, 0.16, 0.64);
-              final wordReveal = _easeInterval(t, 0.22, 0.64);
-              final subReveal = _easeInterval(t, 0.44, 0.78);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+        systemNavigationBarColor: brightBg,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
+        backgroundColor: brightBg,
+        body: SafeArea(
+          child: Center(
+            child: AnimatedBuilder(
+              animation: _ctrl,
+              builder: (context, _) {
+                final t = _ctrl.value;
+                final markReveal = _easeInterval(t, 0.0, 0.45);
+                final lineSweep = _easeInterval(t, 0.20, 0.72);
+                final wordReveal = _easeInterval(t, 0.28, 0.78);
+                final subReveal = _easeInterval(t, 0.42, 0.92);
 
               return Column(
                 mainAxisSize: MainAxisSize.min,
@@ -66,7 +77,7 @@ class _SplashScreenState extends State<SplashScreen>
                   Opacity(
                     opacity: markReveal,
                     child: Transform.scale(
-                      scale: 0.88 + (0.12 * markReveal),
+                      scale: 0.92 + (0.08 * markReveal),
                       child: SizedBox(
                         width: 82,
                         height: 82,
@@ -78,7 +89,7 @@ class _SplashScreenState extends State<SplashScreen>
                               height: 82,
                               decoration: BoxDecoration(
                                 color: p.surface,
-                                borderRadius: BorderRadius.circular(22),
+                                borderRadius: BorderRadius.circular(ZynvoRadius.card),
                                 border: Border.all(
                                   color: p.borderStrong,
                                   width: 1.4,
@@ -90,9 +101,9 @@ class _SplashScreenState extends State<SplashScreen>
                                   height: 52,
                                   decoration: BoxDecoration(
                                     color: p.isDark
-                                        ? const Color(0xFF0D1017)
-                                        : const Color(0xFF121316),
-                                    borderRadius: BorderRadius.circular(14),
+                                        ? const Color(0xFF111418)
+                                        : const Color(0xFF171B20),
+                                    borderRadius: BorderRadius.circular(ZynvoRadius.control),
                                     border: Border.all(
                                       color: p.borderStrong,
                                       width: 1,
@@ -129,7 +140,7 @@ class _SplashScreenState extends State<SplashScreen>
                       height: 2,
                       decoration: BoxDecoration(
                         color: p.accent,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
                   ),
@@ -146,10 +157,10 @@ class _SplashScreenState extends State<SplashScreen>
                           Text(
                             'ZYNVO',
                             style: p.displayStyle(
-                              size: 31,
+                              size: ZynvoType.hero,
                               weight: FontWeight.w800,
                               color: p.text,
-                              letterSpacing: 6.4,
+                              letterSpacing: 3.0,
                               height: 1.0,
                             ),
                           ),
@@ -159,10 +170,10 @@ class _SplashScreenState extends State<SplashScreen>
                             child: Text(
                               'DG CONTROL SYSTEM',
                               style: p.monoStyle(
-                                size: 11,
+                                size: ZynvoType.xs,
                                 weight: FontWeight.w600,
                                 color: p.muted,
-                                letterSpacing: 2.8,
+                                letterSpacing: 1.4,
                               ),
                             ),
                           ),
@@ -176,6 +187,7 @@ class _SplashScreenState extends State<SplashScreen>
           ),
         ),
       ),
+    ),
     );
   }
 }

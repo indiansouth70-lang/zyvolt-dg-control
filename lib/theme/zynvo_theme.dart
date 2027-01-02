@@ -1,11 +1,41 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+/// Unified concentric corner radius tokens
+class ZynvoRadius {
+  static const double card = 16.0;
+  static const double control = 12.0;
+  static const double nested = 8.0;
+  static const double badge = 4.0;
+}
+
+/// Strict 8pt spacing grid system
+class ZynvoSpace {
+  static const double micro = 4.0; // Tight icon-to-label / inner badge only
+  static const double x1 = 8.0;
+  static const double x2 = 16.0;
+  static const double x3 = 24.0;
+  static const double x4 = 32.0;
+  static const double x5 = 40.0;
+  static const double x6 = 48.0;
+}
+
+/// Strict 4-size typographic scale across the entire app
+class ZynvoType {
+  static const double xs = 12.0; // Metadata, captions, nav labels, units, badges
+  static const double sm = 14.0; // Body, list items, buttons, form controls
+  static const double lg = 20.0; // Screen/dialog titles, section headings, readouts
+  static const double hero = 40.0; // Primary live voltage & splash brand mark
+}
+
 class ZynvoPalette {
   final bool isDark;
   final Color bg;
   final Color surface;
   final Color surfaceAlt;
+  final Color glassSurface;
+  final Color glassDock;
+  final Color glassHighlight;
   final Color chassisTop;
   final Color chassisBottom;
   final Color wellBg;
@@ -20,12 +50,17 @@ class ZynvoPalette {
   final Color info;
   final Color warning;
   final Color danger;
+  final Color ambientTop;
+  final Color ambientSide;
 
   const ZynvoPalette({
     required this.isDark,
     required this.bg,
     required this.surface,
     required this.surfaceAlt,
+    required this.glassSurface,
+    required this.glassDock,
+    required this.glassHighlight,
     required this.chassisTop,
     required this.chassisBottom,
     required this.wellBg,
@@ -40,48 +75,60 @@ class ZynvoPalette {
     required this.info,
     required this.warning,
     required this.danger,
+    required this.ambientTop,
+    required this.ambientSide,
   });
 
   static const ZynvoPalette dark = ZynvoPalette(
     isDark: true,
-    bg: Color(0xFF07090D),
-    surface: Color(0xFF12151C),
-    surfaceAlt: Color(0xFF181C24),
-    chassisTop: Color(0xFF171A22),
-    chassisBottom: Color(0xFF0E1117),
-    wellBg: Color(0xFF0B0D12),
-    border: Color(0x18FFFFFF),
-    borderStrong: Color(0x2EFFFFFF),
-    text: Color(0xFFF5F7FA),
-    textSec: Color(0xFFA5AEBC),
-    muted: Color(0xFF6E7787),
-    accent: Color(0xFFF59E0B),
-    onAccent: Color(0xFF090B10),
-    ok: Color(0xFF22C55E),
-    info: Color(0xFF38BDF8),
-    warning: Color(0xFFF59E0B),
-    danger: Color(0xFFEF4444),
+    bg: Color(0xFF0E1116),
+    surface: Color(0xFF191E24),
+    surfaceAlt: Color(0xFF212830),
+    glassSurface: Color(0xB81A2028),
+    glassDock: Color(0xCC161B22),
+    glassHighlight: Color(0x26FFFFFF),
+    chassisTop: Color(0xC2212832),
+    chassisBottom: Color(0xB0161B22),
+    wellBg: Color(0xB312161C),
+    border: Color(0x1CFFFFFF),
+    borderStrong: Color(0x30FFFFFF),
+    text: Color(0xFFF0F3F6),
+    textSec: Color(0xFFAEB8C4),
+    muted: Color(0xFF7D8794),
+    accent: Color(0xFFC87E1E),
+    onAccent: Color(0xFF111418),
+    ok: Color(0xFF2B8A5C),
+    info: Color(0xFF3E82B0),
+    warning: Color(0xFFC87E1E),
+    danger: Color(0xFFC44540),
+    ambientTop: Color(0xFF224258),
+    ambientSide: Color(0xFF423018),
   );
 
   static const ZynvoPalette light = ZynvoPalette(
     isDark: false,
-    bg: Color(0xFFF4F3EF),
+    bg: Color(0xFFF1F2EE),
     surface: Color(0xFFFFFFFF),
-    surfaceAlt: Color(0xFFEBEBE6),
-    chassisTop: Color(0xFFFFFFFF),
-    chassisBottom: Color(0xFFF7F6F2),
-    wellBg: Color(0xFFE9E9E4),
-    border: Color(0x1A121316),
-    borderStrong: Color(0x2E121316),
-    text: Color(0xFF121316),
-    textSec: Color(0xFF4B5260),
-    muted: Color(0xFF7B8393),
-    accent: Color(0xFFD97706),
+    surfaceAlt: Color(0xFFE7E8E4),
+    glassSurface: Color(0xC7FFFFFF),
+    glassDock: Color(0xD9FFFFFF),
+    glassHighlight: Color(0xE6FFFFFF),
+    chassisTop: Color(0xD6FFFFFF),
+    chassisBottom: Color(0xB8F7F8F5),
+    wellBg: Color(0xB3E4E6E2),
+    border: Color(0x1812161A),
+    borderStrong: Color(0x2B12161A),
+    text: Color(0xFF15191E),
+    textSec: Color(0xFF4A535E),
+    muted: Color(0xFF6B7480),
+    accent: Color(0xFFB86B14),
     onAccent: Color(0xFFFFFFFF),
-    ok: Color(0xFF16A34A),
-    info: Color(0xFF0284C7),
-    warning: Color(0xFFD97706),
-    danger: Color(0xFFDC2626),
+    ok: Color(0xFF1E774B),
+    info: Color(0xFF226B9E),
+    warning: Color(0xFFB86B14),
+    danger: Color(0xFFB83732),
+    ambientTop: Color(0xFFBFD7E8),
+    ambientSide: Color(0xFFEBD7BF),
   );
 
   static ZynvoPalette of(BuildContext context) {
@@ -89,13 +136,13 @@ class ZynvoPalette {
   }
 
   TextStyle displayStyle({
-    double size = 18,
+    double size = ZynvoType.lg,
     FontWeight weight = FontWeight.w600,
     Color? color,
     double? letterSpacing,
     double? height,
   }) {
-    return GoogleFonts.sora(
+    return GoogleFonts.inter(
       fontSize: size,
       fontWeight: weight,
       color: color ?? text,
@@ -105,31 +152,35 @@ class ZynvoPalette {
   }
 
   TextStyle monoStyle({
-    double size = 12,
+    double size = ZynvoType.xs,
     FontWeight weight = FontWeight.w600,
     Color? color,
     double? letterSpacing,
+    double? height,
   }) {
     return GoogleFonts.ibmPlexMono(
       fontSize: size,
       fontWeight: weight,
       color: color ?? text,
       letterSpacing: letterSpacing,
+      height: height,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
   }
 
   TextStyle bodyStyle({
-    double size = 13,
+    double size = ZynvoType.sm,
     FontWeight weight = FontWeight.w500,
     Color? color,
     double? letterSpacing,
+    double? height,
   }) {
-    return GoogleFonts.sora(
+    return GoogleFonts.inter(
       fontSize: size,
       fontWeight: weight,
       color: color ?? text,
       letterSpacing: letterSpacing,
+      height: height,
     );
   }
 }
@@ -137,7 +188,9 @@ class ZynvoPalette {
 class ZynvoTheme {
   static ThemeData build(bool isDark) {
     final p = isDark ? ZynvoPalette.dark : ZynvoPalette.light;
-    final base = isDark ? ThemeData.dark(useMaterial3: true) : ThemeData.light(useMaterial3: true);
+    final base = isDark
+        ? ThemeData.dark(useMaterial3: true)
+        : ThemeData.light(useMaterial3: true);
 
     return base.copyWith(
       brightness: isDark ? Brightness.dark : Brightness.light,
@@ -153,7 +206,7 @@ class ZynvoTheme {
         surface: p.surface,
         onSurface: p.text,
       ),
-      textTheme: GoogleFonts.soraTextTheme(base.textTheme).apply(
+      textTheme: GoogleFonts.interTextTheme(base.textTheme).apply(
         bodyColor: p.text,
         displayColor: p.text,
       ),

@@ -1,6 +1,8 @@
 name: Build ZYNVO APK
 
 on:
+  push:
+    branches: [ 'fix/**' ]
   workflow_dispatch:
 
 concurrency:
@@ -14,15 +16,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Fix nested lib folder
-        run: |
-          if [ -d "lib/lib" ]; then
-            mv lib/lib /tmp/zynvo_nested_lib
-            cp -r /tmp/zynvo_nested_lib/* lib/
-            rm -rf /tmp/zynvo_nested_lib
-          fi
-          find lib -maxdepth 3 -name "*.dart"
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -42,10 +35,47 @@ jobs:
           cache: true
 
       - name: Generate Android project files
-        run: flutter create --platforms=android --org com.zyvolt --project-name zyvolt_dg_control .
+        run: |
+          flutter create --platforms=android --org com.zyvolt --project-name zyvolt_dg_control .
+          rm -f test/widget_test.dart
+          MAIN_KT=$(find android/app/src/main/kotlin -name "MainActivity.kt" | head -n 1)
+          if [ -n "$MAIN_KT" ]; then
+            sed -i 's/import io.flutter.embedding.android.FlutterActivity/import io.flutter.embedding.android.FlutterFragmentActivity/' "$MAIN_KT"
+            sed -i 's/: FlutterActivity()/: FlutterFragmentActivity()/' "$MAIN_KT"
+            python - "$MAIN_KT" <<'PYEOF'
+          import sys
+          p = sys.argv[1]
+          with open(p, "r", encoding="utf-8") as f:
+              src = f.read()
+          if "FLAG_SECURE" not in src:
+              src = src.replace(
+                  "import io.flutter.embedding.android.FlutterFragmentActivity",
+                  "import android.os.Bundle\nimport android.view.WindowManager\nimport io.flutter.embedding.android.FlutterFragmentActivity",
+                  1,
+              )
+              src = src.replace(
+                  "class MainActivity : FlutterFragmentActivity()",
+                  "class MainActivity : FlutterFragmentActivity() {\n    override fun onCreate(savedInstanceState: Bundle?) {\n        super.onCreate(savedInstanceState)\n        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)\n    }\n}",
+                  1,
+              )
+              src = src.replace(
+                  "class MainActivity: FlutterFragmentActivity()",
+                  "class MainActivity : FlutterFragmentActivity() {\n    override fun onCreate(savedInstanceState: Bundle?) {\n        super.onCreate(savedInstanceState)\n        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)\n    }\n}",
+                  1,
+              )
+              with open(p, "w", encoding="utf-8") as f:
+                  f.write(src)
+          PYEOF
+            cat "$MAIN_KT"
+          fi
 
       - name: Get Flutter packages
         run: flutter pub get
+
+      - name: Run analyzer and unit tests
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
 
       - name: Generate ZYNVO vector icon & splash assets
         run: |
@@ -56,7 +86,7 @@ jobs:
 
           os.makedirs("assets/icon", exist_ok=True)
 
-          def render_zynvo(path, bg_rgba, logo_scale=0.58, with_badge=False):
+          def render_zynvo(path, bg_rgba, logo_scale=0.58, with_badge=False, light_mode=False):
               hi = 2048
               img = Image.new("RGBA", (hi, hi), bg_rgba)
               draw = ImageDraw.Draw(img)
@@ -79,20 +109,22 @@ jobs:
               def pts(coords):
                   return [(ox + x * s, oy + y * s) for (x, y) in coords]
 
-              white = (248, 250, 252, 255)
-              amber = (245, 158, 11, 255)
+              primary = (18, 19, 22, 255) if light_mode else (248, 250, 252, 255)
+              amber = (217, 119, 6, 255) if light_mode else (245, 158, 11, 255)
 
-              draw.polygon(pts([(6.5, 8.5), (33.0, 8.5), (28.2, 14.0), (6.5, 14.0)]), fill=white)
+              draw.polygon(pts([(6.5, 8.5), (33.0, 8.5), (28.2, 14.0), (6.5, 14.0)]), fill=primary)
               draw.polygon(pts([(25.4, 14.0), (32.2, 14.0), (21.8, 21.1), (16.2, 21.1)]), fill=amber)
               draw.polygon(pts([(23.8, 18.9), (18.2, 18.9), (7.8, 26.0), (14.6, 26.0)]), fill=amber)
-              draw.polygon(pts([(11.8, 26.0), (33.5, 26.0), (33.5, 31.5), (7.0, 31.5)]), fill=white)
+              draw.polygon(pts([(11.8, 26.0), (33.5, 26.0), (33.5, 31.5), (7.0, 31.5)]), fill=primary)
 
               out = img.resize((1024, 1024), Image.Resampling.LANCZOS)
               out.save(path, "PNG")
 
           render_zynvo("assets/icon/zynvo_icon.png", (7, 9, 13, 255), logo_scale=0.56, with_badge=True)
           render_zynvo("assets/icon/zynvo_icon_fg.png", (0, 0, 0, 0), logo_scale=0.50, with_badge=False)
-          render_zynvo("assets/icon/zynvo_splash.png", (0, 0, 0, 0), logo_scale=0.44, with_badge=False)
+          # Blank transparent image keeps Android 12+ native splash pure bright #FFFFFF
+          # so Flutter's single unified animated opening plays cleanly without a giant Z jump.
+          Image.new("RGBA", (1024, 1024), (0, 0, 0, 0)).save("assets/icon/zynvo_splash.png", "PNG")
           print("Generated ZYNVO icons successfully.")
           EOF
 
@@ -126,6 +158,7 @@ jobs:
           perms = (
               '    <uses-permission android:name="android.permission.INTERNET" />\n'
               '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
+              '    <uses-permission android:name="android.permission.USE_BIOMETRIC" />\n'
               '    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />\n'
               '    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" tools:targetApi="s" />\n'
               '    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />\n'
